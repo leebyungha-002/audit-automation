@@ -57,6 +57,9 @@ task_list 파라미터 시트 규격:
   거래처분석   : 작업명 / 계정과목 / 거래처명 / 적요(빈칸=조건 없음) / 금액열(차변·대변·both) / 실행여부 / 표시방식(통합·분리, 빈칸=통합)
   계정별상세내역 : 계정과목 / 금액유형(차변·대변·both) / 실행여부 / 표시방식(통합·분리, 빈칸=통합)
   벤포드이탈   : 계정과목 / 금액열 / 임계값 / 최대건수 / 실행여부
+  부가세신고대사(29) : 구분(매출·매출세액·매입세액) / 계정과목 / 실행여부 / 허용차이 / 비고
+      (실행여부 Y 행이 없으면 계정명으로 자동 추정. 자료는 data/vat — 부가세신고요약.xlsx(없으면
+       자동 생성)와 홈택스 전자세금계산서 목록 엑셀. 상세는 analyze_vat_reconciliation 위 주석)
 
 4번(데이터개요) 부가 기능 — 계정별원장 기초/기말잔액표:
   분석대상 당기=data/current, 전기=data/previous, 전체=당기·전기 시트를 따로('전기_' 접두어).
@@ -4635,6 +4638,535 @@ def analyze_confirmation_sampling(df: pd.DataFrame, params_list: list) -> dict:
     return result
 
 
+# ── 29. 부가세 신고 vs 회계 차액분석 ──────────────────────────────────────────
+# 2026-11-30 blue sky 요청(모듈화 검증앱 로드맵 4번을 분석메뉴로 편입).
+# 자료: {회사}/data/vat 폴더
+#   · 부가세신고요약.xlsx — 신고서 주요 칸(1~17번)을 신고기간별 금액·세액으로 옮겨 적는 양식.
+#     없으면 첫 실행 때 분개장 기간에 맞춘 빈 양식을 만들어 준다.
+#   · 홈택스 전자세금계산서(전자계산서) 목록 엑셀 — 머리행('승인번호'·'공급가액')으로 자동 인식,
+#     매출/매입은 파일명(매출·매입) → 없으면 공급자/공급받는자 사업자번호 최빈값으로 판정.
+# 대사(세 층):
+#   ① 신고기간별: 과세표준 vs 매출계정 순매출, 매출세액 vs 부가세예수금 대변, 공제매입세액 vs
+#      부가세대급금 차변, 세금계산서 발급·수취분 vs 전자세금계산서 목록 합계
+#   ② 월별: 같은 항목을 월 단위로(기간귀속 차이 확인)
+#   ③ 거래처별: 전자세금계산서 공급가액·세액 vs 분개장 매출계정·부가세계정 거래처별 금액
+#      (분개장에 사업자번호가 없어 상호를 정규화해 연결 — (주)·주식회사·공백 등 제거)
+_VAT_DIR_NAME = 'vat'
+_VAT_SUMMARY_FILE = '부가세신고요약.xlsx'
+_VAT_SALES_ITEMS = [
+    ('S1', '매출 과세 세금계산서 발급분 (1)'),
+    ('S2', '매출 과세 매입자발행세금계산서 (2)'),
+    ('S3', '매출 과세 신용카드·현금영수증 발행분 (3)'),
+    ('S4', '매출 과세 기타(정규영수증 외 매출분) (4)'),
+    ('S5', '매출 영세율 세금계산서 발급분 (5)'),
+    ('S6', '매출 영세율 기타 (6)'),
+    ('S7', '매출 예정신고 누락분 (7)'),
+    ('S8', '매출 대손세액 가감 (8) — 세액만'),
+    ('S9', '과세표준 및 매출세액 합계 (9)'),
+]
+_VAT_PURCH_ITEMS = [
+    ('P10', '매입 세금계산서 수취분 일반매입 (10)'),
+    ('P10_1', '매입 수출기업 수입분 납부유예 (10-1)'),
+    ('P11', '매입 세금계산서 수취분 고정자산 매입 (11)'),
+    ('P12', '매입 예정신고 누락분 (12)'),
+    ('P13', '매입 매입자발행세금계산서 (13)'),
+    ('P14', '매입 그 밖의 공제매입세액 (14) — 신용카드매출전표 수취분 등'),
+    ('P15', '매입세액 합계 (15)'),
+    ('P16', '공제받지 못할 매입세액 (16)'),
+    ('P17', '차감계(공제매입세액) (17)'),
+]
+_VAT_OTHER_ITEMS = [('E1', '면세사업 수입금액(계산서 발급 등) — 참고')]
+_VAT_KINDS = ('매출', '매출세액', '매입세액')
+_VAT_DEFAULT_TOL = 1000
+
+
+def _vat_period(ts) -> str:
+    """일자 → 'YYYY년 N기 예정/확정' (법인 신고기간: 1~3 / 4~6 / 7~9 / 10~12월)."""
+    m = ts.month
+    return f'{ts.year}년 {1 if m <= 6 else 2}기 {"예정" if m in (1, 2, 3, 7, 8, 9) else "확정"}'
+
+
+def _vat_norm_name(s) -> str:
+    s = unicodedata.normalize('NFKC', str(s or ''))
+    s = re.sub(r'\(\s*(주|유|합|재|사|의)\s*\)|㈜|㈔|주식회사|유한회사|유한책임회사|합자회사|합명회사|'
+               r'사단법인|재단법인|\(株\)', '', s)
+    s = re.sub(r'[\s\.\,\-_·&\(\)\[\]\'"/]', '', s)
+    return s.upper()
+
+
+def _vat_dir():
+    return os.path.join(_COMPANY_DIR or '', 'data', _VAT_DIR_NAME)
+
+
+def _vat_write_summary_template(path: str, periods: list) -> None:
+    from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = '신고서요약'
+    head = ['코드', '신고서 항목(칸 번호)'] + [f'{p} {k}' for p in periods for k in ('금액', '세액')]
+    ws.append(head)
+    hf, side = PatternFill('solid', fgColor='2F5496'), Side(style='thin', color='BFBFBF')
+    bd = Border(left=side, right=side, top=side, bottom=side)
+    for c in ws[1]:
+        c.fill, c.font, c.border = hf, Font(bold=True, color='FFFFFF'), bd
+        c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    sub = PatternFill('solid', fgColor='DDEBF7')
+    inp = PatternFill('solid', fgColor='FFF2CC')
+    for code, lab in _VAT_SALES_ITEMS + _VAT_PURCH_ITEMS + _VAT_OTHER_ITEMS:
+        ws.append([code, lab] + [None] * (2 * len(periods)))
+        r = ws.max_row
+        total = code in ('S9', 'P15', 'P17')
+        for ci in range(1, len(head) + 1):
+            cell = ws.cell(row=r, column=ci)
+            cell.border = bd
+            if ci > 2:
+                cell.number_format = '#,##0'
+                cell.fill = sub if total else inp
+        if total:
+            ws.cell(row=r, column=2).font = Font(bold=True)
+    ws.column_dimensions['A'].width = 7
+    ws.column_dimensions['B'].width = 52
+    for ci in range(3, len(head) + 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = 16
+    ws.row_dimensions[1].height = 32
+    ws.freeze_panes = 'C2'
+    notes = [
+        '작성방법',
+        '1. 부가가치세 신고서(일반과세자) 각 칸의 금액·세액을 신고기간 열에 옮겨 적습니다(원 단위).',
+        '2. 합계 칸(9·15·17, 파란색)은 비워 두면 앱이 계산합니다. 적으면 적은 값을 씁니다.',
+        '3. 예정신고를 하지 않고(예정고지) 확정신고에 6개월분을 신고했다면 예정 열을 비워 두세요 — '
+        '확정 열을 6개월 분개장과 비교합니다.',
+        '4. 수정신고·경정청구가 있으면 최종 신고 금액을 적고 비고에 남겨 주세요.',
+        '5. 홈택스 전자세금계산서 목록(매출·매입) 엑셀을 이 폴더에 함께 넣으면 거래처별 대사까지 합니다. '
+        '파일명에 "매출"/"매입"을 넣어 두면 구분이 정확합니다.',
+        '6. 주사업장 총괄납부·사업자단위과세가 아니면 사업장별 신고서 금액을 합산해 적습니다.',
+    ]
+    r0 = ws.max_row + 2
+    for i, t in enumerate(notes):
+        ws.cell(row=r0 + i, column=2, value=t).font = Font(bold=(i == 0), color='1F4E78' if i == 0 else '404040')
+    wb.save(path)
+
+
+def _vat_read_summary(path: str) -> dict:
+    """신고서요약 → {기간: {코드: [금액, 세액]}}. 값이 하나도 없는 기간은 뺀다."""
+    raw = pd.read_excel(path, header=None, dtype=object)
+    head = [str(v).strip() if pd.notna(v) else '' for v in raw.iloc[0]]
+    cols = {}
+    for ci, h in enumerate(head):
+        m = re.match(r'^(.*?)\s*(금액|세액)$', h)
+        if m and m.group(1):
+            cols.setdefault(m.group(1).strip(), {})[m.group(2)] = ci
+    out = {}
+    for _, row in raw.iloc[1:].iterrows():
+        code = str(row.iloc[0]).strip() if pd.notna(row.iloc[0]) else ''
+        if not re.match(r'^[SPE]\d', code):
+            continue
+        for per, cc in cols.items():
+            vals = []
+            for k in ('금액', '세액'):
+                v = row.iloc[cc[k]] if k in cc else None
+                v = _to_numeric_amount(pd.Series([v])).iloc[0] if pd.notna(v) and str(v).strip() != '' else None
+                vals.append(None if v is None else float(v))
+            out.setdefault(per, {})[code] = vals
+    out = {p: d for p, d in out.items() if any(v is not None for vs in d.values() for v in vs)}
+    for d in out.values():   # 합계 칸 비어 있으면 계산
+        def _s(codes, j):
+            xs = [d.get(c, [None, None])[j] for c in codes]
+            return sum(x for x in xs if x is not None) if any(x is not None for x in xs) else None
+        s9 = d.setdefault('S9', [None, None])
+        if s9[0] is None:
+            s9[0] = _s(['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'], 0)
+        if s9[1] is None:
+            s9[1] = _s(['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'], 1)
+        p15 = d.setdefault('P15', [None, None])
+        for j in (0, 1):
+            if p15[j] is None:
+                v = _s(['P10', 'P11', 'P12', 'P13', 'P14'], j)
+                ded = d.get('P10_1', [None, None])[j]
+                p15[j] = None if v is None else v - (ded or 0)
+        p17 = d.setdefault('P17', [None, None])
+        for j in (0, 1):
+            if p17[j] is None and p15[j] is not None:
+                p17[j] = p15[j] - (d.get('P16', [None, None])[j] or 0)
+    return out
+
+
+def _vat_read_invoice_file(path: str):
+    """홈택스 전자(세금)계산서 목록 → DataFrame[작성일자, 승인번호, 사업자번호, 상호, 공급가액, 세액, 종류, 방향]."""
+    try:
+        if path.lower().endswith('.csv'):
+            raw = None
+            for enc in ('utf-8-sig', 'cp949'):
+                try:
+                    raw = pd.read_csv(path, header=None, dtype=object, encoding=enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            raw = pd.read_excel(path, header=None, dtype=object)
+    except Exception as e:
+        print(f'    [부가세] {os.path.basename(path)} 읽기 실패: {e}', flush=True)
+        return None
+    if raw is None:
+        return None
+    hr = None
+    for i in range(min(30, len(raw))):
+        cells = [re.sub(r'\s', '', str(v)) for v in raw.iloc[i] if pd.notna(v)]
+        if '공급가액' in cells and any(c in cells for c in ('승인번호', '작성일자', '발급일자')):
+            hr = i
+            break
+    if hr is None:
+        return None
+    head = [re.sub(r'\s', '', str(v)) if pd.notna(v) else '' for v in raw.iloc[hr]]
+    body = raw.iloc[hr + 1:].reset_index(drop=True)
+
+    def _idx(names, start=0):
+        for i in range(start, len(head)):
+            if head[i] in names:
+                return i
+        return None
+    i_date = _idx(('작성일자', '발급일자', '일자'))
+    i_appr = _idx(('승인번호',))
+    i_amt, i_tax = _idx(('공급가액',)), _idx(('세액',))
+    i_sreg = next((i for i, h in enumerate(head) if '공급자' in h and '등록번호' in h), None)
+    i_breg = next((i for i, h in enumerate(head) if '공급받는자' in h and '등록번호' in h), None)
+    i_sname = _idx(('상호', '공급자상호'), i_sreg or 0) if i_sreg is not None else None
+    i_bname = _idx(('상호', '공급받는자상호'), i_breg) if i_breg is not None else None
+    i_kind = next((i for i, h in enumerate(head) if '종류' in h or '분류' in h), None)
+    if i_date is None or i_amt is None:
+        return None
+
+    fname = os.path.basename(path)
+    direction = '매출' if '매출' in fname else '매입' if '매입' in fname else None
+    regs = lambda i: body.iloc[:, i].astype(str).str.replace(r'\D', '', regex=True) if i is not None else None
+    sreg, breg = regs(i_sreg), regs(i_breg)
+    if direction is None and sreg is not None and breg is not None and len(body):
+        s_top = sreg.value_counts(normalize=True)
+        b_top = breg.value_counts(normalize=True)
+        direction = '매출' if (s_top.iloc[0] if len(s_top) else 0) >= (b_top.iloc[0] if len(b_top) else 0) else '매입'
+    if direction is None:
+        print(f'    [부가세] {fname}: 매출/매입 구분 불가 — 파일명에 "매출" 또는 "매입"을 넣어 주세요', flush=True)
+        return None
+    i_name, reg = (i_bname, breg) if direction == '매출' else (i_sname, sreg)
+    if i_name is None:
+        i_name = _idx(('거래처명', '거래처', '상호'))
+    df = pd.DataFrame({
+        '작성일자': pd.to_datetime(body.iloc[:, i_date].astype(str).str.strip(), errors='coerce'),
+        '승인번호': body.iloc[:, i_appr].astype(str).str.strip() if i_appr is not None else '',
+        '사업자번호': reg if reg is not None else '',
+        '상호': body.iloc[:, i_name].astype(str).str.strip() if i_name is not None else '',
+        '공급가액': _to_numeric_amount(body.iloc[:, i_amt]),
+        '세액': _to_numeric_amount(body.iloc[:, i_tax]) if i_tax is not None else 0.0,
+    })
+    kind_txt = body.iloc[:, i_kind].astype(str) if i_kind is not None else pd.Series('', index=body.index)
+    is_plain = ('계산서' in fname and '세금계산서' not in fname)
+    df['종류'] = np.where(kind_txt.str.contains('세금') | (~kind_txt.str.contains('계산서') & (not is_plain)),
+                        '세금계산서', '계산서')
+    df['방향'] = direction
+    df['파일'] = fname
+    df = df[df['작성일자'].notna()]
+    if i_appr is not None:
+        df = df[df['승인번호'].str.len() > 5].drop_duplicates('승인번호')
+    return df
+
+
+def _vat_journal_parts(df: pd.DataFrame, accts: dict) -> dict:
+    """구분별 분개장 금액행 → {구분: DataFrame[일자, 거래처, 금액]} (매출=대변−차변, 매출세액=대변, 매입세액=차변)."""
+    out = {}
+    dt = pd.to_datetime(df[COL_DATE], errors='coerce')
+    dr = pd.to_numeric(df[COL_DEBIT], errors='coerce').fillna(0)
+    cr = pd.to_numeric(df[COL_CREDIT], errors='coerce').fillna(0)
+    vend = df[COL_CLIENT].fillna('').astype(str).str.strip() if COL_CLIENT in df.columns \
+        else pd.Series('', index=df.index)
+    for kind, names in accts.items():
+        mask = pd.Series(False, index=df.index)
+        for a in names:
+            m = _account_match_flexible(df[COL_ACCOUNT], a, allow_reverse=False)
+            if not m.any():
+                print(f'    [부가세] ⚠ {kind} 계정 "{a}" — 분개장에 없음(계정명 확인)', flush=True)
+            mask |= m
+        amt = cr - dr if kind == '매출' else cr if kind == '매출세액' else dr
+        part = pd.DataFrame({'일자': dt[mask], '거래처': vend[mask], '금액': amt[mask],
+                             '계정': df.loc[mask, COL_ACCOUNT].astype(str)})
+        out[kind] = part[part['일자'].notna()]
+    return out
+
+
+def _vat_default_accounts(df: pd.DataFrame) -> dict:
+    names = pd.Series(df[COL_ACCOUNT].dropna().astype(str).unique())
+    n = names.str.replace(r'\s', '', regex=True)
+    sales = names[n.str.endswith('매출') | n.str.contains('매출액') | n.str.contains('매출할인|매출환입|매출에누리')]
+    sales = sales[~n[sales.index].str.contains('원가|채권|외상|선수|미수')]
+    out_vat = names[n.str.contains('예수금') & n.str.contains('부가')]
+    in_vat = names[n.str.contains('대급금') & n.str.contains('부가')]
+    return {'매출': sales.tolist(), '매출세액': out_vat.tolist(), '매입세액': in_vat.tolist()}
+
+
+def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
+    """29. 부가세 신고 vs 회계 차액분석."""
+    rows = [p for p in params_list if _nv(p.get('계정과목', ''))]
+    accts = {k: [] for k in _VAT_KINDS}
+    tol = None
+    for p in rows:
+        kind = _nv(str(p.get('구분', ''))).replace(' ', '')
+        kind = {'매출세액': '매출세액', '부가세예수금': '매출세액', '예수금': '매출세액', '매입세액': '매입세액',
+                '부가세대급금': '매입세액', '대급금': '매입세액', '매출': '매출', '수익': '매출'}.get(kind)
+        if kind:
+            accts[kind].append(_nv(p.get('계정과목', '')))
+        t = _sampling_param_amount(p.get('허용차이'))
+        if t is not None and tol is None:
+            tol = t
+    tol = _VAT_DEFAULT_TOL if tol is None else tol
+    guessed = [k for k, v in accts.items() if not v]
+    if guessed:
+        dflt = _vat_default_accounts(df)
+        for k in guessed:
+            accts[k] = dflt[k]
+    for k in _VAT_KINDS:
+        print(f'    [부가세] {k} 계정: {accts[k] or "없음"}' + (' (자동 추정)' if k in guessed else ''), flush=True)
+
+    dates = pd.to_datetime(df[COL_DATE], errors='coerce').dropna()
+    if dates.empty:
+        return {'자료현황': pd.DataFrame({'안내': ['분개장에 전표일자가 없습니다.']})}
+    months = pd.period_range(dates.min().to_period('M'), dates.max().to_period('M'), freq='M')
+    periods = list(dict.fromkeys(_vat_period(m.to_timestamp()) for m in months))
+
+    vdir = _vat_dir()
+    spath = os.path.join(vdir, _VAT_SUMMARY_FILE)
+    created = False
+    if not os.path.exists(spath):
+        _vat_write_summary_template(spath, periods)
+        created = True
+        print(f'    [부가세] 신고서 요약 양식 생성: data/{_VAT_DIR_NAME}/{_VAT_SUMMARY_FILE} — 신고서 금액을 채운 뒤 다시 실행', flush=True)
+    summary = {} if created else _vat_read_summary(spath)
+
+    inv_files = sorted(f for f in os.listdir(vdir) if f.lower().endswith(('.xlsx', '.xls', '.csv'))
+                       and not f.startswith('~$') and f != _VAT_SUMMARY_FILE) if os.path.isdir(vdir) else []
+    inv_parts, file_rows = [], []
+    for f in inv_files:
+        t = _vat_read_invoice_file(os.path.join(vdir, f))
+        if t is None or t.empty:
+            file_rows.append((f, '인식 못함', '', '', '', '머리행에 공급가액·승인번호(또는 작성일자)가 있는 목록인지 확인'))
+            continue
+        lo, hi = dates.min().normalize(), dates.max().normalize()
+        out_rng = int(((t['작성일자'] < lo) | (t['작성일자'] > hi)).sum())
+        t = t[(t['작성일자'] >= lo) & (t['작성일자'] <= hi)]
+        inv_parts.append(t)
+        file_rows.append((f, t['방향'].iloc[0] if len(t) else '', f'{len(t):,}건', f"{t['공급가액'].sum():,.0f}",
+                          f"{t['세액'].sum():,.0f}", f'분개장 기간 밖 {out_rng}건 제외' if out_rng else ''))
+    inv = pd.concat(inv_parts, ignore_index=True) if inv_parts else \
+        pd.DataFrame(columns=['작성일자', '승인번호', '사업자번호', '상호', '공급가액', '세액', '종류', '방향', '파일'])
+    J = _vat_journal_parts(df, accts)
+
+    # ── ① 신고기간별 ──
+    def _jsum(kind, pers):
+        p = J.get(kind)
+        if p is None or p.empty:
+            return None
+        return float(p.loc[p['일자'].apply(_vat_period).isin(pers), '금액'].sum())
+
+    def _isum(direction, col, pers, kind=None):
+        t = inv[inv['방향'] == direction]
+        if kind:
+            t = t[t['종류'] == kind]
+        if t.empty:
+            return None
+        return float(t.loc[t['작성일자'].apply(_vat_period).isin(pers), col].sum())
+
+    def _g(d, code, j):
+        return d.get(code, [None, None])[j] if d else None
+
+    def _add(xs):
+        xs = [x for x in xs if x is not None]
+        return sum(xs) if xs else None
+
+    groups = []   # (표시 기간, 신고서 dict, 분개장 기간목록)
+    for p in periods:
+        if p.endswith('예정'):
+            conf = p.replace('예정', '확정')
+            if p not in summary and conf in summary:
+                continue   # 예정 미신고 → 확정에 합산
+            groups.append((p, summary.get(p), [p]))
+        else:
+            pre = p.replace('확정', '예정')
+            merged = pre in periods and pre not in summary and p in summary
+            groups.append((p + (' (예정 미신고 — 6개월분)' if merged else ''), summary.get(p),
+                           [pre, p] if merged else [p]))
+
+    NOTE = {
+        '과세표준': '차이 원인 점검: 고정자산 매각(과세표준 포함·매출 아님), 간주공급, 선발행 세금계산서, 면세매출(과세표준 제외), '
+                 '영업외수익 중 과세분(임대료·부산물), 매출할인·에누리 처리, 기간귀속',
+        '발급분': '전자세금계산서 목록(작성일자 기준) — 종이·수정분, 지연발급, 사업장별 목록 누락 확인',
+        '매출세액': '부가세예수금 대변 발생액 — 기간말 정리분개(예수금 차변)는 제외됨. 대손세액·수정신고·카드발행세액공제 확인',
+        '매입세액': '부가세대급금 차변 발생액 — 불공제분을 대급금에 올렸다가 대체했는지, 의제매입·카드매입 포함 여부 확인',
+        '수취분': '전자세금계산서 매입 목록 — 지연수취·종이세금계산서·사업장별 목록 누락, 고정자산 매입 포함 여부 확인',
+    }
+    period_rows = []
+
+    def _cmp(per, item, rep, label, other, note):
+        if rep is None and other is None:
+            return
+        diff = None if rep is None or other is None else rep - other
+        verdict = '자료없음' if diff is None else ('일치' if abs(diff) <= tol else '차이')
+        period_rows.append({'신고기간': per, '대사항목': item, '신고서': rep, '비교대상': label,
+                            '비교금액': other, '차이(신고서−비교)': diff, '판정': verdict, '점검사항': note})
+
+    tot = {}
+    for disp, d, pers in groups:
+        vals = [
+            ('과세표준(9) vs 매출계정 순매출', _g(d, 'S9', 0), '분개장 매출계정(대변−차변)', _jsum('매출', pers), NOTE['과세표준']),
+            ('세금계산서 발급분 금액(1+5) vs 전자세금계산서 매출', _add([_g(d, 'S1', 0), _g(d, 'S5', 0)]) if d else None,
+             '홈택스 매출 목록 공급가액', _isum('매출', '공급가액', pers, '세금계산서'), NOTE['발급분']),
+            ('세금계산서 발급분 세액(1) vs 전자세금계산서 매출세액', _g(d, 'S1', 1), '홈택스 매출 목록 세액',
+             _isum('매출', '세액', pers, '세금계산서'), NOTE['발급분']),
+            ('매출세액 합계(9) vs 부가세예수금', _g(d, 'S9', 1), '분개장 부가세예수금 대변', _jsum('매출세액', pers),
+             NOTE['매출세액']),
+            ('공제매입세액(17) vs 부가세대급금', _g(d, 'P17', 1), '분개장 부가세대급금 차변', _jsum('매입세액', pers),
+             NOTE['매입세액']),
+            ('세금계산서 수취분 금액(10+11) vs 전자세금계산서 매입', _add([_g(d, 'P10', 0), _g(d, 'P11', 0)]) if d else None,
+             '홈택스 매입 목록 공급가액', _isum('매입', '공급가액', pers, '세금계산서'), NOTE['수취분']),
+            ('세금계산서 수취분 세액(10+11) vs 전자세금계산서 매입세액', _add([_g(d, 'P10', 1), _g(d, 'P11', 1)]) if d else None,
+             '홈택스 매입 목록 세액', _isum('매입', '세액', pers, '세금계산서'), NOTE['수취분']),
+            ('면세 수입금액 vs 전자계산서 매출', _g(d, 'E1', 0), '홈택스 전자계산서(면세) 매출 공급가액',
+             _isum('매출', '공급가액', pers, '계산서'), '면세사업 수입금액 — 과세표준에 포함되지 않음'),
+        ]
+        for item, rep, label, other, note in vals:
+            _cmp(disp, item, rep, label, other, note)
+            t = tot.setdefault(item, [None, label, None, note])
+            t[0] = _add([t[0], rep])
+            t[2] = _add([t[2], other])
+        if d:
+            pay = None if _g(d, 'S9', 1) is None or _g(d, 'P17', 1) is None else _g(d, 'S9', 1) - _g(d, 'P17', 1)
+            period_rows.append({'신고기간': disp, '대사항목': '납부(환급)세액 = 매출세액(9) − 공제매입세액(17)',
+                                '신고서': pay, '비교대상': '', '비교금액': None, '차이(신고서−비교)': None,
+                                '판정': '참고', '점검사항': '미지급세금·미수금(환급) 계상액과 대사'})
+    for item, (rep, label, other, note) in tot.items():
+        _cmp('연간 합계', item, rep, label, other, note)
+    if not summary:
+        period_rows.insert(0, {'신고기간': '-', '대사항목': '부가세신고요약 미작성', '신고서': None, '비교대상': '',
+                               '비교금액': None, '차이(신고서−비교)': None, '판정': '자료없음',
+                               '점검사항': f'data/{_VAT_DIR_NAME}/{_VAT_SUMMARY_FILE} 에 신고서 금액을 입력하면 신고서 대사를 합니다. '
+                                       '아래는 분개장·전자세금계산서 목록끼리 비교한 금액입니다.'})
+    period_df = pd.DataFrame(period_rows)
+
+    # ── ② 월별 ──
+    def _monthly(series_df, dcol, vcol):
+        if series_df is None or series_df.empty:
+            return pd.Series(dtype=float)
+        return series_df.groupby(series_df[dcol].dt.to_period('M'))[vcol].sum()
+    sales_inv = inv[inv['방향'] == '매출']
+    buy_inv = inv[inv['방향'] == '매입']
+    m_cols = {
+        '분개장 순매출': _monthly(J.get('매출'), '일자', '금액'),
+        '전자(세금)계산서 매출 공급가액': _monthly(sales_inv, '작성일자', '공급가액'),
+        '부가세예수금 대변': _monthly(J.get('매출세액'), '일자', '금액'),
+        '전자세금계산서 매출세액': _monthly(sales_inv, '작성일자', '세액'),
+        '부가세대급금 차변': _monthly(J.get('매입세액'), '일자', '금액'),
+        '전자세금계산서 매입세액': _monthly(buy_inv, '작성일자', '세액'),
+    }
+    mdf = pd.DataFrame({'월': [str(m) for m in months]})
+    for c, s in m_cols.items():
+        mdf[c] = [float(s.get(m, 0.0)) for m in months]
+    mdf.insert(1, '신고기간', [_vat_period(m.to_timestamp()) for m in months])
+    if not sales_inv.empty:
+        mdf['매출 차이(분개장−계산서)'] = mdf['분개장 순매출'] - mdf['전자(세금)계산서 매출 공급가액']
+        mdf['매출세액 차이(예수금−계산서)'] = mdf['부가세예수금 대변'] - mdf['전자세금계산서 매출세액']
+    if not buy_inv.empty:
+        mdf['매입세액 차이(대급금−계산서)'] = mdf['부가세대급금 차변'] - mdf['전자세금계산서 매입세액']
+    total = {c: mdf[c].sum() for c in mdf.columns if c not in ('월', '신고기간')}
+    mdf = pd.concat([mdf, pd.DataFrame([{'월': '합계', '신고기간': '', **total}])], ignore_index=True)
+
+    # ── ③ 거래처별 ──
+    def _vendor_table(direction):
+        t = inv[inv['방향'] == direction].copy()
+        if t.empty:
+            return None, None
+        t['_k'] = t['상호'].apply(_vat_norm_name)
+        g = t.groupby('_k').agg(상호=('상호', 'first'), 사업자번호=('사업자번호', 'first'),
+                                건수=('공급가액', 'size'), 공급가액=('공급가액', 'sum'), 세액=('세액', 'sum'))
+        jt_kind = '매출세액' if direction == '매출' else '매입세액'
+        cols = {}
+        for kind, lab in ((('매출', '분개장 매출계정') if direction == '매출' else (None, None)),
+                          (jt_kind, '분개장 ' + ('부가세예수금' if direction == '매출' else '부가세대급금'))):
+            if kind is None:
+                continue
+            p = J.get(kind)
+            if p is None or p.empty:
+                continue
+            p = p.assign(_k=p['거래처'].apply(_vat_norm_name))
+            cols[lab] = p.groupby('_k')['금액'].sum()
+            names = p.groupby('_k')['거래처'].first()
+            extra = [k for k in cols[lab].index if k and k not in g.index]
+            if extra:
+                g = pd.concat([g, pd.DataFrame({'상호': names[extra].values, '사업자번호': '', '건수': 0,
+                                                '공급가액': 0.0, '세액': 0.0}, index=extra)])
+        g = g[g.index != '']
+        for lab, s in cols.items():
+            g[lab] = s.reindex(g.index).fillna(0.0)
+        tax_lab = '분개장 ' + ('부가세예수금' if direction == '매출' else '부가세대급금')
+        if direction == '매출' and '분개장 매출계정' in g:
+            g['공급가액 차이(계산서−분개장)'] = g['공급가액'] - g['분개장 매출계정']
+        if tax_lab in g:
+            g['세액 차이(계산서−분개장)'] = g['세액'] - g[tax_lab]
+
+        def _judge(r):
+            has_inv = r['건수'] > 0
+            jvals = [r[c] for c in (('분개장 매출계정', tax_lab) if direction == '매출' else (tax_lab,)) if c in r]
+            has_j = any(abs(v) > tol for v in jvals)
+            if has_inv and not has_j:
+                return '계산서만(분개장 거래처 없음)'
+            if has_j and not has_inv:
+                return '분개장만(계산서 없음)'
+            diffs = [abs(r[c]) for c in ('공급가액 차이(계산서−분개장)', '세액 차이(계산서−분개장)') if c in r]
+            return '일치' if all(x <= tol for x in diffs) else '차이'
+        g['판정'] = g.apply(_judge, axis=1)
+        g['건수'] = g['건수'].astype(int)
+        diff_cols = [c for c in g.columns if '차이' in c]
+        g['_abs'] = g[diff_cols].abs().max(axis=1) if diff_cols else 0
+        g = g.sort_values(['_abs', '공급가액'], ascending=False).drop(columns='_abs').reset_index(drop=True)
+        stat = g['판정'].value_counts().to_dict()
+        return g, stat
+
+    sales_v, sales_stat = _vendor_table('매출')
+    buy_v, buy_stat = _vendor_table('매입')
+
+    # ── 자료현황 ──
+    doc = [('[자료]', '', '', '', '', ''),
+           ('부가세신고요약', '새로 생성 — 입력 필요' if created else ('입력됨' if summary else '비어 있음'),
+            ', '.join(summary) if summary else '', '', '', f'data/{_VAT_DIR_NAME}/{_VAT_SUMMARY_FILE}')]
+    doc += [('전자(세금)계산서 목록: ' + r[0], *r[1:]) for r in file_rows] or \
+        [('전자(세금)계산서 목록', '없음', '', '', '', f'홈택스 목록 엑셀을 data/{_VAT_DIR_NAME}에 넣으면 거래처별 대사')]
+    doc += [('', '', '', '', '', ''), ('[분개장 계정]', '계정', '', '금액 합계', '', '')]
+    for k in _VAT_KINDS:
+        p = J.get(k)
+        doc.append((k, ', '.join(accts[k]) or '없음', '자동 추정' if k in guessed else 'task_list 지정',
+                    f"{p['금액'].sum():,.0f}" if p is not None and not p.empty else '-', '',
+                    {'매출': '대변−차변', '매출세액': '대변 발생액', '매입세액': '차변 발생액'}[k]))
+    doc += [('', '', '', '', '', ''), ('[결과 요약]', '', '', '', '', '')]
+    vc = period_df['판정'].value_counts().to_dict() if not period_df.empty else {}
+    doc.append(('신고기간 대사', ' / '.join(f'{k} {v}' for k, v in vc.items()) or '-', '', '', '',
+                f'허용차이 {tol:,.0f}원'))
+    for lab, st in (('매출 거래처 대사', sales_stat), ('매입 거래처 대사', buy_stat)):
+        if st:
+            doc.append((lab, ' / '.join(f'{k} {v}' for k, v in st.items()), '', '', '', '상호 정규화로 연결'))
+    doc += [('', '', '', '', '', ''),
+            ('[한계]', '분개장에 사업자번호가 없어 거래처는 상호로 연결합니다. 상호가 다르게 등록된 거래처는 '
+                     '계산서만/분개장만 두 줄로 나뉠 수 있습니다.', '', '', '', ''),
+            ('', '신용카드·현금영수증 매출·매입은 목록을 받지 않으므로 신고서 칸(3·14)과 분개장 총액으로만 봅니다.',
+             '', '', '', '')]
+    result = {'자료현황': pd.DataFrame(doc, columns=['항목', '내용', '비고', '금액', '세액', '설명']),
+              '신고기간대사': period_df, '월별대사': mdf}
+    if sales_v is not None:
+        result['매출거래처대사'] = sales_v
+    if buy_v is not None:
+        result['매입거래처대사'] = buy_v
+    amt_cols = ['신고서', '비교금액', '차이(신고서−비교)', '공급가액', '세액', '분개장 매출계정', '분개장 부가세예수금',
+                '분개장 부가세대급금', '공급가액 차이(계산서−분개장)', '세액 차이(계산서−분개장)'] + list(mdf.columns[2:])
+    result['_number_format_cols'] = {s: {c: '#,##0' for c in amt_cols} for s in result}
+    return result
+
+
 # =============================================================================
 # 4. 분석 레지스트리  {번호: (이름, 함수)}
 # =============================================================================
@@ -4666,6 +5198,7 @@ ANALYSIS_REGISTRY: dict = {
     26: ('AI계정별분석_실행', analyze_ai_review),
     27: ('감가상각_평가손익분석', analyze_depreciation_valuation),
     28: ('채권채무조회서',   analyze_confirmation_sampling),
+    29: ('부가세신고대사',   analyze_vat_reconciliation),
 }
 
 # 결과를 메인 파일이 아닌 별도 파일로 저장하는 task 번호 집합
