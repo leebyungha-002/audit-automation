@@ -89,6 +89,43 @@ SUB_FILL = PatternFill("solid", fgColor="DDEBF7")
 BAD_FILL = PatternFill("solid", fgColor="F8CBAD")
 WARN_FILL = PatternFill("solid", fgColor="FFF2CC")
 OK_FILL = PatternFill("solid", fgColor="E2EFDA")
+REQ_FILL = PatternFill("solid", fgColor="C00000")   # 필수 열 머리
+
+# 기초자료(RAW_DATA) 시트 — 회사가 계리법인에 보낸 명부. (열이름, 필수여부, 설명, 형식)
+# 열 순서가 달라도 열이름으로 찾는다. 형식: date/num/amt/text
+_EMP_COLS = [
+    ("사번", True, "명부 간 연결 키(전기·당기·퇴직자 명부에 같은 사번)", "text"),
+    ("성명", False, "선택 — 표본 대조용", "text"),
+    ("생년월일", True, "연령 계산(평균연령·연령대별 퇴직률)", "date"),
+    ("성별", True, "남 / 여", "text"),
+    ("입사일", True, "그룹 입사일", "date"),
+    ("퇴직금기산일", False, "중간정산·임원승진 등으로 기산일이 입사일과 다르면 입력(빈칸=입사일)", "date"),
+    ("중간정산일", False, "중간정산 받은 경우 최종 정산일", "date"),
+    ("직군", True, "보고서 인원현황 구분과 같게: 일반직 / 임원 / 계약직", "text"),
+    ("평균임금", True, "기준일 직전 3개월 월평균임금(원) — 보고서 '평균임금 합'과 대사", "amt"),
+    ("임원지급배수", False, "임원 퇴직금 지급배수(임원만, 빈칸=1)", "num"),
+    ("퇴직금추계액", False, "선택 — 회사 계산 기준일 퇴직금 추계액(없으면 앱이 평균임금×근속연수로 계산)", "amt"),
+    ("비고", False, "", "text"),
+]
+CENSUS_SHEETS = {
+    "당기재직자": ("기준일(당기말) 현재 재직자 명부 — 계리법인에 보낸 파일 그대로", _EMP_COLS),
+    "전기재직자": ("전기말 재직자 명부 — 전기 계리평가에 쓴 파일", _EMP_COLS),
+    "당기퇴직자": ("기초일 다음날~기준일 퇴직자·중간정산자 명부", [
+        ("사번", True, "재직자 명부와 같은 사번", "text"),
+        ("성명", False, "선택", "text"),
+        ("생년월일", False, "빈칸이면 전기재직자 명부에서 사번으로 가져옴", "date"),
+        ("성별", False, "빈칸이면 전기재직자 명부에서 가져옴", "text"),
+        ("입사일", False, "빈칸이면 전기재직자 명부에서 가져옴", "date"),
+        ("퇴사일", True, "중간정산은 정산일", "date"),
+        ("퇴사구분", True, "퇴직 / 중간정산 / 전출 / 임원승진", "text"),
+        ("직군", True, "일반직 / 임원 / 계약직", "text"),
+        ("사외적립자산 지급액", True, "퇴직연금(DB) 운용사가 지급한 금액(원) — 보고서 사외적립자산 급여지급액과 대사", "amt"),
+        ("회사 직접 지급액", True, "회사가 직접 지급한 금액(원) — 보고서 확정급여채무 급여지급액 중 회사 부담분", "amt"),
+        ("지급일", False, "선택", "date"),
+        ("비고", False, "", "text"),
+    ]),
+}
+CENSUS_LISTS = {"성별": '"남,여"', "직군": '"일반직,임원,계약직"', "퇴사구분": '"퇴직,중간정산,전출,임원승진"'}
 THIN = Side(style="thin", color="BFBFBF")
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 AMT_FMT = '#,##0;(#,##0);"-"'
@@ -258,7 +295,76 @@ def write_info_file(path, info_values=None, report_rows=None):
         for col, w in zip("ABCDEFGH", (18, 18, 14, 48, 18, 18, 18, 16)):
             ws.column_dimensions[col].width = w
         ws.freeze_panes = "A2"
+    _add_census_sheets(wb)
     wb.save(path)
+
+
+def _add_census_sheets(wb):
+    """기초자료 명부 시트(당기재직자·전기재직자·당기퇴직자)가 없으면 빈 양식으로 추가한다(기존 시트는 보존).
+    1행=열이름(필수 빨강), 2행=작성설명, 3행부터 데이터."""
+    from openpyxl.comments import Comment
+    from openpyxl.worksheet.datavalidation import DataValidation
+    for name, (title, cols) in CENSUS_SHEETS.items():
+        if name in wb.sheetnames:
+            continue
+        ws = wb.create_sheet(name)
+        for i, (col, req, desc, fmt) in enumerate(cols, 1):
+            h = ws.cell(row=1, column=i, value=col)
+            h.fill, h.font, h.border = (REQ_FILL if req else HDR_FILL), HDR_FONT, BORDER
+            h.alignment = Alignment(horizontal="center", vertical="center")
+            h.comment = Comment(("[필수] " if req else "[선택] ") + desc, "audit")
+            d = ws.cell(row=2, column=i, value=("[필수] " if req else "") + desc)
+            d.fill, d.border = SUB_FILL, BORDER
+            d.font = Font(italic=True, size=9, color="595959")
+            d.alignment = Alignment(wrap_text=True, vertical="top")
+            letter = get_column_letter(i)
+            ws.column_dimensions[letter].width = {"date": 13, "amt": 16, "num": 11}.get(fmt, 14)
+            for r in range(3, 2003):
+                if fmt == "date":
+                    ws.cell(row=r, column=i).number_format = "yyyy-mm-dd"
+                elif fmt == "amt":
+                    ws.cell(row=r, column=i).number_format = "#,##0"
+            if col in CENSUS_LISTS:
+                dv = DataValidation(type="list", formula1=CENSUS_LISTS[col], allow_blank=True)
+                dv.add(f"{letter}3:{letter}5000")
+                ws.add_data_validation(dv)
+        ws.row_dimensions[2].height = 60
+        ws.freeze_panes = "B3"
+        ws.sheet_properties.tabColor = "70AD47"
+        ws.cell(row=1, column=len(cols) + 2, value=title).font = Font(bold=True, color="1F4E78")
+
+
+def read_census(path):
+    """명부 시트 → {시트명: [ {열이름: 값} ... ]}. 열이름으로 찾고, 2행(작성설명)·빈 행은 건너뛴다.
+    시트가 없거나 비어 있으면 해당 키 없음."""
+    wb = openpyxl.load_workbook(path, data_only=True)
+    out = {}
+    for name, (_, cols) in CENSUS_SHEETS.items():
+        if name not in wb.sheetnames:
+            continue
+        ws = wb[name]
+        head = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
+        idx = {col: head.index(col) for col, *_ in cols if col in head}
+        recs = []
+        for row in ws.iter_rows(min_row=3, values_only=True):
+            if not row or all(v in (None, "") for v in row):
+                continue
+            rec = {}
+            for col, _, _, fmt in cols:
+                v = row[idx[col]] if col in idx and idx[col] < len(row) else None
+                if fmt == "date" and isinstance(v, datetime):
+                    v = v.date()
+                elif fmt in ("amt", "num"):
+                    v = _num(v) if v not in (None, "") else None
+                elif isinstance(v, str):
+                    v = v.strip() or None
+                rec[col] = v
+            if rec.get("사번") is not None:
+                rec["사번"] = str(rec["사번"]).strip()
+                recs.append(rec)
+        if recs:
+            out[name] = recs
+    return out
 
 
 def _write_guide(wb):
@@ -280,6 +386,14 @@ def _write_guide(wb):
         "        other:<원문> — 앱이 분류하지 못한 행. 롤포워드 합계에는 그대로 포함됩니다.",
         "  - 금액 부호는 보고서 표기 그대로(괄호=음수). 할인율·비율은 소수(4.973% → 0.04973).",
         "  - 민감도: 값1=상승, 값2=기준, 값3=하락.",
+        "",
+        "기초자료 명부 시트(당기재직자 / 전기재직자 / 당기퇴직자) — 선택, 녹색 탭",
+        "  - 회사가 계리법인에 보낸 명부를 붙여 넣습니다. 감사인이 기초자료의 정확성·완전성을 직접 검증하는 데 씁니다.",
+        "  - 1행 열이름은 바꾸지 마세요(열 순서는 바꿔도 됨). 빨간 머리=필수, 파란 머리=선택. 2행은 작성설명, 3행부터 입력.",
+        "  - 날짜는 엑셀 날짜 형식(yyyy-mm-dd), 금액은 원 단위 숫자. 성별·직군·퇴사구분은 목록에서 선택.",
+        "  - 직군은 보고서 Ⅲ-3 인원현황 구분(일반직/임원/계약직)과 같게 적어야 구분별 대사가 됩니다.",
+        "  - 당기퇴직자: 한 사람이 퇴직연금과 회사에서 나눠 받았으면 두 지급액 칸에 각각 적습니다(지급 없으면 0).",
+        "  - 명부 시트를 비워 두면 명부 관련 검증은 생략됩니다.",
     ]
     for ln in lines:
         ws.append([ln])
