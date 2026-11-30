@@ -29,6 +29,7 @@ Y_TOL = 3.0          # 같은 행으로 보는 y좌표 차이(pt)
 WRAP_GAP = 9.0       # 항목명이 두 줄로 꺾인 경우 숫자행 위아래로 붙일 최대 거리(pt)
 
 PLAN_KEYS = {"퇴직급여": "pb", "기타장기종업원급여": "olb"}
+ASSUMP_TEXT_KEYS = {"승급률": "promotion", "퇴직률": "turnover", "사망률": "mortality"}
 TABLE_TITLES = {
     "BS": "순확정급여부채(자산) 조정",
     "PA": "사외적립자산 변동",
@@ -213,7 +214,8 @@ def parse_report(pdf_path):
     full_text = "\n".join(p.get_text() for p in doc)
 
     data = {"meta": {}, "pb": _empty_plan(), "olb": _empty_plan(), "census": {},
-            "disc_detail": {"spot": [], "ytm": []}, "wage_total": None}
+            "disc_detail": {"spot": [], "ytm": []}, "wage_total": None,
+            "rate_basis": {}, "age_rates": {}}
 
     # ── 메타 ──
     m = re.search(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*기준", full_text)
@@ -236,6 +238,7 @@ def parse_report(pdf_path):
     table = None
     sens_sub = None
     in_spot = False
+    age_cols = []
 
     for i, ln in enumerate(lines):
         norm = ln["norm"]
@@ -277,6 +280,7 @@ def parse_report(pdf_path):
                 if cur:
                     cols.append(" ".join(cur))
                 P["cols"][table] = cols
+                P.setdefault("colx", {})[table] = [x for x, t in ln["words"] if re.match(r"^\d{4}년", t)]
                 continue
 
             if table == "SENS":
@@ -322,6 +326,21 @@ def parse_report(pdf_path):
                     P["MAT"]["items"].append((lab, val))
                 continue
 
+            # 가정표의 글자값 행(예: '퇴직률  202312이후 참조율  202312이후 참조율') — 열머리 x좌표에 가까운 열로 배분
+            if table == "ASSUMP" and not ln["values"]:
+                lab0 = _norm(ln["words"][0][1])
+                tkey = next((k for nm, k in ASSUMP_TEXT_KEYS.items() if lab0.startswith(nm)), None)
+                colx = P.get("colx", {}).get("ASSUMP") or []
+                if tkey and len(ln["words"]) > 1 and colx:
+                    parts = [[] for _ in colx]
+                    for x, t in ln["words"][1:]:
+                        j = min(range(len(colx)), key=lambda k: abs(colx[k] - x))
+                        parts[j].append(t)
+                    vals = [" ".join(p) or None for p in parts]
+                    P["ASSUMP"][tkey] = (vals + [None, None])[:2]
+                    P["labels"].setdefault("ASSUMP", {})[tkey] = lab0
+                continue
+
             # BS / PA / DBO / PL / OCI / ASSUMP
             if not ln["values"]:
                 continue
@@ -343,6 +362,22 @@ def parse_report(pdf_path):
                 continue
             if re.match(r"^\d+\.보험수리적가정", norm):
                 table = "ASSUMP_DETAIL"
+                continue
+            if re.match(r"^\(\d+\)예시연령", norm):
+                table = "AGE_RATES"
+                continue
+            if table == "AGE_RATES":
+                first = ln["words"][0][1]
+                if first == "예시연령":
+                    age_cols = [t for _, t in ln["words"][1:]]
+                    continue
+                if re.match(r"^\d{1,3}$", first) and ln["values"] and age_cols:
+                    for name, (_, t) in zip(age_cols, ln["values"]):
+                        data["age_rates"].setdefault(name, {})[int(first)] = to_number(t)
+                    continue
+                mm = re.match(r"^[a-z]\.(승급률|퇴직률|사망률):(.+)$", norm)
+                if mm:
+                    data["rate_basis"].setdefault(mm.group(1), " ".join(t for _, t in ln["words"][3:]))
                 continue
             if table == "CENSUS":
                 lab = ln["label"]
@@ -378,6 +413,8 @@ def parse_report(pdf_path):
                     mm = re.search(r"([\d.]+)년", ln["text"])
                     if mm:
                         data["disc_detail"]["expected_service"] = float(mm.group(1))
+                elif re.match(r"^(승급률|퇴직률|사망률)", norm) and not ln["values"] and len(ln["words"]) > 1:
+                    data["rate_basis"][ln["words"][0][1]] = " ".join(t for _, t in ln["words"][1:])
                 elif "승급률)" in norm and "%" in ln["text"]:
                     pv = [t for _, t in ln["words"] if t.endswith("%") and _is_num(t)]
                     if pv:

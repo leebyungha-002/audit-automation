@@ -80,6 +80,7 @@ INFO_ITEMS = [
     ("퇴직금 회사 직접지급액(분개장)", "당기 회사 직접 지급 퇴직금(양수)"),
     ("회사 제출 재직자 수", "기준일 현재 재직자 명부 인원"),
     ("회사 제출 평균임금 합계", "재직자 명부의 평균임금 합계 — 보고서 '평균임금 합'과 대사"),
+    ("당기 실제 퇴직자 수(일반직)", "선택 — 기초일~기준일 실제 퇴직자(중간정산 제외). 가정 퇴직률 기대 퇴직자 수와 비교"),
 ]
 
 HDR_FILL = PatternFill("solid", fgColor="1F4E78")
@@ -137,13 +138,19 @@ def flatten(data):
     for key in ("spot", "ytm"):
         for lab, yrs, rate in D.get(key, []):
             rows.append(("공통", "할인율곡선", key, lab, yrs, rate, None, None))
+    for name, txt in (data.get("rate_basis") or {}).items():
+        rows.append(("공통", "기초율근거", name, name, txt, None, None, None))
+    for name, tbl in (data.get("age_rates") or {}).items():
+        for age, rate in tbl.items():
+            rows.append(("공통", "예시연령기초율", name, age, rate, None, None, None))
     return rows
 
 
 def unflatten(rows):
     from report_parser import _empty_plan
     data = {"meta": {}, "pb": _empty_plan(), "olb": _empty_plan(), "census": {},
-            "disc_detail": {"spot": [], "ytm": []}, "wage_total": None}
+            "disc_detail": {"spot": [], "ytm": []}, "wage_total": None,
+            "rate_basis": {}, "age_rates": {}}
     pmap = {n: k for k, n in PLANS}
     for gb, tb, key, lab, v1, v2, v3, v4 in rows:
         if not tb or not key:
@@ -160,6 +167,13 @@ def unflatten(rows):
                     data["disc_detail"][key] = v1
             elif tb == "할인율곡선":
                 data["disc_detail"].setdefault(key, []).append((lab, v1, v2))
+            elif tb == "기초율근거":
+                data["rate_basis"][key] = v1
+            elif tb == "예시연령기초율":
+                try:
+                    data["age_rates"].setdefault(key, {})[int(_num(lab))] = _num(v1)
+                except (TypeError, ValueError):
+                    pass
             continue
         pk = pmap.get(gb)
         if not pk:
@@ -211,6 +225,15 @@ def write_info_file(path, info_values=None, report_rows=None):
         ws.column_dimensions["B"].width = 42
         ws.column_dimensions["C"].width = 70
         _write_guide(wb)
+    if "기준정보" in wb.sheetnames:   # 앱 업데이트로 늘어난 기준정보 항목을 기존 파일에도 추가
+        ws = wb["기준정보"]
+        have = {ws.cell(row=r, column=1).value for r in range(2, ws.max_row + 1)}
+        for lab, desc in INFO_ITEMS:
+            if lab not in have:
+                ws.append([lab, None, desc])
+                for c in range(1, 4):
+                    ws.cell(row=ws.max_row, column=c).border = BORDER
+                ws.cell(row=ws.max_row, column=2).fill = WARN_FILL
     if "기준정보" in wb.sheetnames and info_values:
         ws = wb["기준정보"]
         for r in range(2, ws.max_row + 1):
@@ -592,7 +615,78 @@ def run_checks(data, info):
                         f"당기 ÷ 손익표 비교열({cname('PL', 1)}) − 1", sc0 / sc_pl1 - 1,
                         "인원·임금 변동과 방향이 맞는지 확인", fmt="pct")
 
-    # 11. 할인율
+    # 11. 기초율(승급률·퇴직률·사망률)
+    NAMES = {"promotion": "승급률", "turnover": "퇴직률", "mortality": "사망률"}
+    for pk, pname in PLANS:
+        AS, DBO = data[pk]["ASSUMP"], data[pk]["DBO"]
+        if not any(k in AS for k in NAMES):
+            continue
+        changed = {}
+        for k, nm in NAMES.items():
+            v = AS.get(k)
+            if not v:
+                continue
+            cur, pri = (str(x).strip() if x not in (None, "") else None for x in (list(v) + [None, None])[:2])
+            changed[k] = cur is not None and pri is not None and cur != pri
+            ck._add(pname, "11.기초율", f"{nm} 적용기준 당기말 vs 전기말", f"당기말 '{cur}' / 전기말 '{pri}'", None,
+                    "변경" if changed[k] else "동일", "참고",
+                    "승급률은 재무적가정(9번 재추정에 미반영)" if k == "promotion" else "", fmt="text")
+        demo = _g(DBO, "demo", 0)
+        if demo is not None and ("turnover" in changed or "mortality" in changed):
+            demo_changed = changed.get("turnover") or changed.get("mortality")
+            ok = (demo_changed and demo != 0) or (not demo_changed and demo == 0)
+            ck.flag(pname, "11.기초율", "퇴직률·사망률 변경 여부 ↔ 인구통계적가정 손익",
+                    "기초율이 동일하면 인구통계적가정 변동 손익 0, 변경되면 손익 발생", ok,
+                    "불일치 시 손익 구분(인구통계적 vs 경험조정) 오류 가능성 — 계리법인 질의",
+                    value=demo, bad="추가검토", good="합리적")
+        if changed.get("promotion"):
+            ck.info(pname, "11.기초율", "승급률 기준 변경", "재무적가정 손익 재추정(9번)은 할인율·임금상승률만 반영",
+                    _g(DBO, "fin", 0), "9번 차이가 크면 승급률 변경 효과일 수 있음")
+    AR = data.get("age_rates") or {}
+    for nm, basis in (data.get("rate_basis") or {}).items():
+        ck.info("공통", "11.기초율", f"{nm} 산출근거", "Ⅲ.보험수리적가정 세부내역", basis,
+                "보험개발원 참조율 사용 시 회사 실제 경험률과 괴리 여부 검토(최근 3~5년 퇴직자 통계)", fmt="text")
+    for nm, tbl in AR.items():
+        vals = [v for v in tbl.values() if v is not None]
+        if vals:
+            ck.flag("공통", "11.기초율", f"{nm} 범위(0~100%)", f"예시연령 {min(tbl)}~{max(tbl)}세",
+                    all(0 <= v < 1 for v in vals), value=max(vals), fmt="pct")
+    for nm in [k for k in AR if k.startswith("사망률")]:
+        ages = sorted(AR[nm])
+        inc = all(AR[nm][a] <= AR[nm][b] for a, b in zip(ages, ages[1:]))
+        ck.flag("공통", "11.기초율", f"{nm} 연령 증가에 따라 증가", "사망률은 연령이 높을수록 높아야 함", inc,
+                value=AR[nm][ages[-1]], fmt="pct", bad="추가검토", good="합리적")
+    m, f = AR.get("사망률(남)"), AR.get("사망률(여)")
+    if m and f:
+        common = [a for a in m if a in f]
+        ck.flag("공통", "11.기초율", "사망률 남 ≥ 여", "모든 예시연령에서 남자 사망률이 여자 이상",
+                all(m[a] >= f[a] for a in common), bad="추가검토", good="합리적", fmt="text",
+                value=f"{len(common)}개 연령")
+    T = AR.get("퇴직률")
+    if T:
+        ages = sorted(T)
+        ck.info("공통", "11.기초율", "퇴직률 연령별 추세", f"{ages[0]}세 {T[ages[0]]:.2%} → {ages[-1]}세 {T[ages[-1]]:.2%}",
+                "감소" if T[ages[-1]] < T[ages[0]] else "증가", "일반적으로 저연령 퇴직률이 높음", fmt="text")
+        cen = data["census"].get("일반직")
+        actual = _num(info.get("당기 실제 퇴직자 수(일반직)"))
+        if cen and _num(cen[0]) and _num(cen[1]) and t_cur:
+            n, age = _num(cen[0]), _num(cen[1])
+            rate = _interp([(None, a, T[a]) for a in ages], age)
+            base_n = n + (actual or 0)   # 기초 인원 근사 = 기준일 인원 + 당기 퇴직자
+            exp_leavers = base_n * rate * t_cur
+            note = (f"평균연령 {age}세 가정퇴직률 {rate:.2%}(예시연령 보간) × 인원 {base_n:,.0f} × 기간 {t_cur:.4f}년 — "
+                    "연령분포를 모르는 근사치라 0.5~2배 범위면 합리적으로 봄")
+            if actual is None:
+                ck._add("공통", "11.기초율", "실제 퇴직자 수 vs 가정 퇴직률 기대 퇴직자 수(일반직)", note,
+                        round(exp_leavers, 1), None, "자료없음",
+                        "기준정보 '당기 실제 퇴직자 수(일반직)' 입력 시 비교", fmt="num")
+            else:
+                ok = exp_leavers > 0 and 0.5 <= actual / exp_leavers <= 2
+                ck._add("공통", "11.기초율", "실제 퇴직자 수 vs 가정 퇴직률 기대 퇴직자 수(일반직)", note,
+                        round(exp_leavers, 1), actual, "합리적" if ok else "추가검토",
+                        "괴리가 크면 참조퇴직률 대신 회사 경험률 적용 필요성 검토, 경험조정 손익 방향과 비교", fmt="num")
+
+    # 12. 할인율
     D = data["disc_detail"]
     spot = D.get("spot") or []
     for pk, pname in PLANS:
@@ -601,41 +695,41 @@ def run_checks(data, info):
             continue
         rd = _num(D.get(pk))
         if rd is not None:
-            ck.tie(pname, "11.할인율", "주석 할인율 = 세부내역 할인율", "Ⅲ.보험수리적가정 세부내역", rd, r, fmt="pct")
+            ck.tie(pname, "12.할인율", "주석 할인율 = 세부내역 할인율", "Ⅲ.보험수리적가정 세부내역", rd, r, fmt="pct")
         if spot:
             rates = [x[2] for x in spot if x[2] is not None]
-            ck.flag(pname, "11.할인율", "할인율이 수익률곡선 범위 안", f"Spot {min(rates):.3%} ~ {max(rates):.3%}",
+            ck.flag(pname, "12.할인율", "할인율이 수익률곡선 범위 안", f"Spot {min(rates):.3%} ~ {max(rates):.3%}",
                     min(rates) <= r <= max(rates), "범위 밖이면 할인율 산출근거 질의", value=r, fmt="pct",
                     bad="추가검토", good="합리적")
             for yrs, lab in ((D.get("expected_service"), "기대잔존근무년수"), (data["pb"]["MAT"].get("wam"), "가중평균만기")):
                 yrs = _num(yrs)
                 if yrs and pk == "pb":
-                    ck.info(pname, "11.할인율", f"{lab} {yrs}년 Spot 금리(선형보간)",
+                    ck.info(pname, "12.할인율", f"{lab} {yrs}년 Spot 금리(선형보간)",
                             "단일할인율은 현금흐름 가중이라 장기구간 금리 영향으로 이보다 높을 수 있음",
                             r, fmt="pct", expected=_interp(spot, yrs))
     if D.get("rating"):
-        ck.info("공통", "11.할인율", "할인율 산정 채권 신용등급", "기준서 문단 83: 우량회사채(통상 AA 이상) 시장수익률",
+        ck.info("공통", "12.할인율", "할인율 산정 채권 신용등급", "기준서 문단 83: 우량회사채(통상 AA 이상) 시장수익률",
                 D.get("rating"), "외부 금리(채권평가사 공시)와 기준일 일치 여부는 별도 확인", fmt="text")
 
-    # 12. 인원현황
+    # 13. 인원현황
     cen = {k: [_num(x) for x in v] for k, v in data["census"].items()}
     total = cen.get("합계")
     parts = [v for k, v in cen.items() if k != "합계"]
     if total and parts:
         n = sum(v[0] or 0 for v in parts)
-        ck.tie("공통", "12.인원현황", "구분별 인원 합계", "일반직+임원+계약직 = 합계", n, total[0], fmt="num")
-        ck.tie("공통", "12.인원현황", "평균임금 합계", "구분별 합계 = 합계행", sum(v[3] or 0 for v in parts), total[3])
+        ck.tie("공통", "13.인원현황", "구분별 인원 합계", "일반직+임원+계약직 = 합계", n, total[0], fmt="num")
+        ck.tie("공통", "13.인원현황", "평균임금 합계", "구분별 합계 = 합계행", sum(v[3] or 0 for v in parts), total[3])
         if n:
             for i, nm in ((1, "평균연령"), (2, "평균근속년수")):
                 wavg = sum((v[0] or 0) * (v[i] or 0) for v in parts) / n
                 ok = total[i] is not None and abs(wavg - total[i]) <= 0.15
-                ck._add("공통", "12.인원현황", f"{nm} 가중평균", "Σ(인원×평균) ÷ 총인원 ≈ 합계행(반올림 0.15 허용)",
+                ck._add("공통", "13.인원현황", f"{nm} 가중평균", "Σ(인원×평균) ÷ 총인원 ≈ 합계행(반올림 0.15 허용)",
                         round(wavg, 2), total[i], "일치" if ok else "불일치", fmt="num")
     if total:
-        ck.tie("공통", "12.인원현황", "회사 제출 재직자 수", "기준정보 입력값 vs 보고서", _num(info.get("회사 제출 재직자 수")), total[0], fmt="num")
-        ck.tie("공통", "12.인원현황", "회사 제출 평균임금 합계", "기준정보 입력값 vs 보고서", _num(info.get("회사 제출 평균임금 합계")), total[3])
+        ck.tie("공통", "13.인원현황", "회사 제출 재직자 수", "기준정보 입력값 vs 보고서", _num(info.get("회사 제출 재직자 수")), total[0], fmt="num")
+        ck.tie("공통", "13.인원현황", "회사 제출 평균임금 합계", "기준정보 입력값 vs 보고서", _num(info.get("회사 제출 평균임금 합계")), total[3])
 
-    # 13. 회사계상·외부증빙 대사
+    # 14. 회사계상·외부증빙 대사
     pb, olb = data["pb"], data["olb"]
     neg = lambda v: -v if v is not None else None
     absn = lambda v: abs(v) if v is not None else None
@@ -659,7 +753,7 @@ def run_checks(data, info):
     for plan, lab, rep in pairs:
         if rep is None:
             continue
-        ck.tie(plan, "13.회사계상 대사", lab, "기준정보 입력값(회사·외부증빙) vs 계리보고서", _num(info.get(lab)), rep,
+        ck.tie(plan, "14.회사계상 대사", lab, "기준정보 입력값(회사·외부증빙) vs 계리보고서", _num(info.get(lab)), rep,
                "보고서값 − 회사값" if info.get(lab) not in (None, "") else "기준정보 미입력")
     return ck.rows, {"base": base_date, "begin": begin_date, "t": t_cur}
 
@@ -799,6 +893,9 @@ def write_output(path, company, data, rows, period):
                 ws.cell(row=r, column=1, value=P["labels"].get(tb, {}).get(key, key))
                 ws.cell(row=r, column=2, value=key)
                 for j, v in enumerate(vals[:2]):
+                    if isinstance(v, str) and _num(v) is None:
+                        ws.cell(row=r, column=3 + j, value=v)
+                        continue
                     v = _num(v)
                     _fmt_cell(ws.cell(row=r, column=3 + j), v, "pct" if tb == "ASSUMP" and v is not None and abs(v) < 1 else "amt")
             r += 2
@@ -873,6 +970,25 @@ def write_output(path, company, data, rows, period):
                 ws.cell(row=r, column=5, value=lab)
                 _fmt_cell(ws.cell(row=r, column=6), _num(y), "num")
                 _fmt_cell(ws.cell(row=r, column=7), _num(rt), "pct")
+        r += 2
+    AR = data.get("age_rates") or {}
+    if AR:
+        ws.cell(row=r, column=1, value="예시연령별 기초율(보고서 Ⅲ-4-(3))").font = Font(bold=True)
+        r += 1
+        names = list(AR)
+        for i, h in enumerate(["예시연령"] + names, 1):
+            ws.cell(row=r, column=i, value=h)
+        _style_header(ws, r, 1 + len(names))
+        for age in sorted({a for t in AR.values() for a in t}):
+            r += 1
+            ws.cell(row=r, column=1, value=age)
+            for j, nm in enumerate(names):
+                ws.cell(row=r, column=2 + j, value=AR[nm].get(age)).number_format = "0.000%"
+        r += 1
+        for nm, txt in (data.get("rate_basis") or {}).items():
+            r += 1
+            ws.cell(row=r, column=1, value=f"{nm} 근거")
+            ws.cell(row=r, column=2, value=txt)
     for col, w in zip("ABCDEFG", (26, 18, 14, 14, 18, 10, 12)):
         ws.column_dimensions[col].width = w
 
