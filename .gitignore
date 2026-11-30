@@ -37,3 +37,6 @@ workpaper_tools/pdf_redactor/output/*
 workpaper_tools/pdf_redactor/logs/*
 workpaper_tools/pdf_redactor/rules/*
 !workpaper_tools/pdf_redactor/*/.gitkeep
+
+# actuarial_analyzer: 계리보고서 PDF 원본은 커밋 금지
+account_analyzer/actuarial_analyzer/input_data/*.pdf

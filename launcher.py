@@ -209,6 +209,32 @@ def detect_cb_input_files() -> list[tuple[str, str]]:
     return files
 
 
+def detect_actuarial_input_files() -> list[tuple[str, str, str]]:
+    """actuarial_analyzer/input_data/ 내 (표시명, 인자종류, 파일명) 목록 — 입력파일(xlsx) + 아직 입력파일이 없는 계리보고서 PDF"""
+    in_dir = ROOT / "account_analyzer" / "actuarial_analyzer" / 'input_data'
+    if not in_dir.exists():
+        return []
+    _pat = re.compile(r'^actuarial_(.+)_information_(.+)\.xlsx$', re.IGNORECASE)
+    files, used_pdfs = [], set()
+    for f in sorted(in_dir.iterdir()):
+        if f.is_file() and f.suffix.lower() == '.xlsx' and not f.name.startswith('~$'):
+            m = _pat.match(f.name)
+            if m:
+                files.append((f'{m.group(1)}  [{m.group(2)}]', '--file', f.name))
+                try:
+                    import openpyxl
+                    ws = openpyxl.load_workbook(f, read_only=True)['기준정보']
+                    for row in ws.iter_rows(min_row=2, values_only=True):
+                        if row and row[0] == '계리보고서 PDF 파일명' and row[1]:
+                            used_pdfs.add(str(row[1]).strip())
+                except Exception:
+                    pass
+    for f in sorted(in_dir.iterdir()):
+        if f.is_file() and f.suffix.lower() == '.pdf' and f.name not in used_pdfs:
+            files.append((f'[PDF·입력파일 자동생성] {f.name}', '--pdf', f.name))
+    return files
+
+
 AFC_DIR = ROOT / "workpaper_tools" / "audit_findings_checklist"
 FSS_DIR = ROOT / "fss_search" / "fss-audit-starter" / "fss-audit"
 
@@ -337,6 +363,15 @@ TOOLS = [
         "cmd": ["python", str(ROOT / "account_analyzer" / "severance_analyzer" / "severance_schedule.py")],
         "cwd": str(ROOT / "account_analyzer" / "severance_analyzer"),
         "company": "sev_file",
+        "extra": None,
+    },
+    {
+        "category": "퇴직급여충당부채 검증",
+        "name": "확정급여채무 계리보고서 검증 — 상장사 K-IFRS (actuarial_review)",
+        "desc": "⚠ 실행 전 account_analyzer/actuarial_analyzer/input_data/ 폴더에 계리평가보고서 PDF를 넣으세요. PDF를 고르면 actuarial_{회사명}_information_fy{연도}.xlsx 입력파일이 자동 생성되고, 이후에는 그 입력파일을 고르면 됩니다('기준정보'에 회사계상·운용사·분개장 금액 입력 시 대사 추가).\nK-IFRS 1019 예측단위적립방식 DBO — DBO를 재계산하지 않고 보고서 롤포워드·표 간 연결(재무상태표↔변동표↔손익·OCI)·민감도·만기·인원현황 정합성 검증, 이자비용·이자수익 재계산, 할인율 민감도 2차 보간으로 재무적가정 보험수리적손익 재추정, 할인율 vs 수익률곡선, 경험조정 규모, 회사계상 대사",
+        "cmd": ["python", str(ROOT / "account_analyzer" / "actuarial_analyzer" / "actuarial_review.py")],
+        "cwd": str(ROOT / "account_analyzer" / "actuarial_analyzer"),
+        "company": "actuarial_file",
         "extra": None,
     },
     {
@@ -489,6 +524,7 @@ class Launcher(QMainWindow):
         self._leave_input_files: list[tuple[str, str]] = detect_leave_input_files()
         self._ar_input_files: list[tuple[str, str]] = detect_ar_allowance_input_files()
         self._cb_input_files: list[tuple[str, str]] = detect_cb_input_files()
+        self._actuarial_input_files: list[tuple[str, str, str]] = detect_actuarial_input_files()
         self._afc_account_files: list[tuple[str, Path]] = []
         self._stage_text = ""
 
@@ -841,6 +877,10 @@ class Launcher(QMainWindow):
             self._company_row.setVisible(True)
             self._ar_input_files = detect_ar_allowance_input_files()
             self._company_combo.addItems([d for d, _ in self._ar_input_files])
+        elif t["company"] == "actuarial_file":
+            self._company_row.setVisible(True)
+            self._actuarial_input_files = detect_actuarial_input_files()
+            self._company_combo.addItems([d for d, _, _ in self._actuarial_input_files])
         elif t["company"] == "cb_file":
             self._company_row.setVisible(True)
             self._cb_input_files = detect_cb_input_files()
@@ -1035,6 +1075,13 @@ class Launcher(QMainWindow):
                 cmd += ["--fiscal-month", "12", "--interim-month", str(fy_month)]
             else:
                 cmd += ["--fiscal-month", str(fy_month)]
+        elif t["company"] == "actuarial_file":
+            file_idx = self._company_combo.currentIndex()
+            if file_idx < 0 or not self._actuarial_input_files:
+                self._log_line("⚠  처리할 파일(계리보고서 PDF 또는 입력파일)을 선택하세요.", "#FBBF24")
+                return
+            _, opt, fname = self._actuarial_input_files[file_idx]
+            cmd += [opt, fname]
         elif t["company"] == "cb_file":
             file_idx = self._company_combo.currentIndex()
             if file_idx < 0 or not self._cb_input_files:
