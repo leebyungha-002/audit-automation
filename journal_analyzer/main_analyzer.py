@@ -4650,7 +4650,9 @@ def analyze_confirmation_sampling(df: pd.DataFrame, params_list: list) -> dict:
 #      부가세대급금 차변, 세금계산서 발급·수취분 vs 전자세금계산서 목록 합계
 #   ② 월별: 같은 항목을 월 단위로(기간귀속 차이 확인)
 #   ③ 거래처별: 전자세금계산서 공급가액·세액 vs 분개장 매출계정·부가세계정 거래처별 금액
-#      (분개장에 사업자번호가 없어 상호를 정규화해 연결 — (주)·주식회사·공백 등 제거)
+#      연결키: 사업자번호 우선 — 원장에 사업자번호 열이 있으면 그 값, 없으면 data/vat의 회사 거래처목록
+#      (거래처코드/거래처명/사업자등록번호)으로 분개장 거래처코드→상호 순으로 번호를 붙이고, 그래도 없으면
+#      계산서 목록의 같은 상호 번호를 빌려 씀. 끝까지 번호가 없는 건만 상호 정규화((주)·주식회사·공백 제거)로 연결
 _VAT_DIR_NAME = 'vat'
 _VAT_SUMMARY_FILE = '부가세신고요약.xlsx'
 _VAT_SALES_ITEMS = [
@@ -4871,6 +4873,121 @@ def _vat_read_invoice_file(path: str):
     return df
 
 
+_VAT_CODE_COLS = ('거래처코드', '거래처 코드', '거래처CD')
+_VAT_MASTER_NAME_COLS = ('거래처명', '상호', '상호(법인명)', '거래처', '회사명')
+_VAT_MASTER_CODE_COLS = ('거래처코드', '코드', '거래처CD', '거래처번호')
+
+
+def _vat_clean_reg(v) -> str:
+    """사업자등록번호 → 숫자 10자리. 10자리가 아니면(주민번호·빈칸·마스킹) ''."""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return ''
+    if isinstance(v, (int, float)):
+        v = f'{int(v):010d}'
+    s = re.sub(r'\.0+$', '', str(v).strip())     # 숫자로 저장된 번호의 '.0' 꼬리
+    d = re.sub(r'\D', '', s)
+    if len(d) == 9:                               # 앞자리 0이 숫자 변환으로 빠진 경우
+        d = '0' + d
+    return d if len(d) == 10 and d != '0000000000' else ''
+
+
+def _vat_clean_code(v) -> str:
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return ''
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    s = str(v).strip()
+    return '' if s.lower() in ('nan', 'none') else s
+
+
+def _vat_find_reg_col(df: pd.DataFrame):
+    """분개장(원장)의 거래처 사업자번호 열. 값의 30% 이상이 10자리 번호일 때만 인정."""
+    for c in df.columns:
+        n = re.sub(r'\s', '', str(c))
+        if '사업자' in n and ('번호' in n or '등록' in n):
+            vals = df[c].dropna()
+            if len(vals) and vals.head(5000).apply(_vat_clean_reg).astype(bool).mean() >= 0.3:
+                return c
+    return None
+
+
+def _vat_read_vendor_master(path: str):
+    """회사 거래처등록 목록(거래처코드 / 거래처명 / 사업자등록번호) → DataFrame 또는 None(형식 아님)."""
+    try:
+        raw = pd.read_csv(path, header=None, dtype=object, encoding='utf-8-sig') if path.lower().endswith('.csv') \
+            else pd.read_excel(path, header=None, dtype=object)
+    except Exception:
+        try:
+            raw = pd.read_csv(path, header=None, dtype=object, encoding='cp949')
+        except Exception:
+            return None
+    for i in range(min(30, len(raw))):
+        head = [re.sub(r'\s', '', str(v)) if pd.notna(v) else '' for v in raw.iloc[i]]
+        if '공급가액' in head:
+            return None
+        i_reg = next((j for j, h in enumerate(head) if '사업자' in h and ('번호' in h or '등록' in h)), None)
+        i_name = next((j for j, h in enumerate(head) if h in _VAT_MASTER_NAME_COLS), None)
+        if i_reg is None or i_name is None:
+            continue
+        i_code = next((j for j, h in enumerate(head) if h in _VAT_MASTER_CODE_COLS), None)
+        body = raw.iloc[i + 1:]
+        m = pd.DataFrame({'거래처코드': body.iloc[:, i_code].apply(_vat_clean_code) if i_code is not None else '',
+                          '거래처명': body.iloc[:, i_name].fillna('').astype(str).str.strip(),
+                          '사업자번호': body.iloc[:, i_reg].apply(_vat_clean_reg)})
+        m = m[m['사업자번호'] != '']
+        return m if len(m) else None
+    return None
+
+
+def _vat_unique_map(keys: pd.Series, regs: pd.Series) -> dict:
+    """키 → 사업자번호. 같은 키에 번호가 둘 이상이면(동명이인 거래처) 연결에 쓰지 않는다."""
+    t = pd.DataFrame({'k': keys, 'r': regs})
+    t = t[(t['k'] != '') & (t['r'] != '')].drop_duplicates()
+    n = t.groupby('k')['r'].nunique()
+    t = t[t['k'].isin(n[n == 1].index)]
+    return dict(zip(t['k'], t['r']))
+
+
+def _vat_assign_keys(J: dict, inv: pd.DataFrame, master) -> dict:
+    """분개장 행·계산서 행에 연결키(_k)와 연결기준을 붙인다.
+    분개장: 원장 사업자번호 → 거래처목록(코드) → 거래처목록(상호) → 계산서 목록의 같은 상호 번호 → 상호.
+    계산서: 사업자번호(10자리) → 상호. 키는 'R'+번호 또는 'N'+정규화 상호."""
+    code2reg = name2reg_m = {}
+    if master is not None:
+        code2reg = _vat_unique_map(master['거래처코드'], master['사업자번호'])
+        name2reg_m = _vat_unique_map(master['거래처명'].apply(_vat_norm_name), master['사업자번호'])
+    if not inv.empty:
+        inv['_reg'] = inv['사업자번호'].apply(_vat_clean_reg)
+        inv['_n'] = inv['상호'].apply(_vat_norm_name)
+        inv['_k'] = np.where(inv['_reg'] != '', 'R' + inv['_reg'], 'N' + inv['_n'])
+    stats = {}
+    for kind, p in J.items():
+        if p is None or p.empty:
+            continue
+        direction = '매출' if kind in ('매출', '매출세액') else '매입'
+        t = inv[inv['방향'] == direction] if not inv.empty else inv
+        name2reg_i = _vat_unique_map(t['_n'], t['_reg']) if not t.empty else {}
+        norm = p['거래처'].apply(_vat_norm_name)
+        reg, basis = [], []
+        for rj, code, nm in zip(p['_reg_j'], p['거래처코드'], norm):
+            if rj:
+                reg.append(rj); basis.append('원장 번호')
+            elif code and code in code2reg:
+                reg.append(code2reg[code]); basis.append('거래처목록 코드')
+            elif nm and nm in name2reg_m:
+                reg.append(name2reg_m[nm]); basis.append('거래처목록 상호')
+            elif nm and nm in name2reg_i:
+                reg.append(name2reg_i[nm]); basis.append('계산서 목록 상호')
+            else:
+                reg.append(''); basis.append('상호' if nm else '거래처 없음')
+        p['_reg'] = reg
+        p['연결기준'] = basis
+        p['_k'] = np.where(p['_reg'] != '', 'R' + p['_reg'], np.where(norm != '', 'N' + norm, ''))
+        J[kind] = p
+        stats[kind] = pd.Series(basis).value_counts().to_dict()
+    return stats
+
+
 def _vat_journal_parts(df: pd.DataFrame, accts: dict) -> dict:
     """구분별 분개장 금액행 → {구분: DataFrame[일자, 거래처, 금액]} (매출=대변−차변, 매출세액=대변, 매입세액=차변)."""
     out = {}
@@ -4879,6 +4996,10 @@ def _vat_journal_parts(df: pd.DataFrame, accts: dict) -> dict:
     cr = pd.to_numeric(df[COL_CREDIT], errors='coerce').fillna(0)
     vend = df[COL_CLIENT].fillna('').astype(str).str.strip() if COL_CLIENT in df.columns \
         else pd.Series('', index=df.index)
+    code_col = next((c for c in _VAT_CODE_COLS if c in df.columns), None)
+    codes = df[code_col].apply(_vat_clean_code) if code_col else pd.Series('', index=df.index)
+    reg_col = _vat_find_reg_col(df)
+    regs = df[reg_col].apply(_vat_clean_reg) if reg_col else pd.Series('', index=df.index)
     for kind, names in accts.items():
         mask = pd.Series(False, index=df.index)
         for a in names:
@@ -4888,7 +5009,8 @@ def _vat_journal_parts(df: pd.DataFrame, accts: dict) -> dict:
             mask |= m
         amt = cr - dr if kind == '매출' else cr if kind == '매출세액' else dr
         part = pd.DataFrame({'일자': dt[mask], '거래처': vend[mask], '금액': amt[mask],
-                             '계정': df.loc[mask, COL_ACCOUNT].astype(str)})
+                             '계정': df.loc[mask, COL_ACCOUNT].astype(str),
+                             '거래처코드': codes[mask], '_reg_j': regs[mask]})
         out[kind] = part[part['일자'].notna()]
     return out
 
@@ -4943,8 +5065,14 @@ def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
 
     inv_files = sorted(f for f in os.listdir(vdir) if f.lower().endswith(('.xlsx', '.xls', '.csv'))
                        and not f.startswith('~$') and f != _VAT_SUMMARY_FILE) if os.path.isdir(vdir) else []
-    inv_parts, file_rows = [], []
+    inv_parts, file_rows, masters = [], [], []
     for f in inv_files:
+        mt = _vat_read_vendor_master(os.path.join(vdir, f))
+        if mt is not None:
+            masters.append(mt)
+            file_rows.append((f, '거래처목록', f'{len(mt):,}건', '', '',
+                              '사업자번호 있는 거래처 — 분개장 거래처코드·상호에 번호를 붙이는 데 사용'))
+            continue
         t = _vat_read_invoice_file(os.path.join(vdir, f))
         if t is None or t.empty:
             file_rows.append((f, '인식 못함', '', '', '', '머리행에 공급가액·승인번호(또는 작성일자)가 있는 목록인지 확인'))
@@ -4957,7 +5085,10 @@ def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
                           f"{t['세액'].sum():,.0f}", f'분개장 기간 밖 {out_rng}건 제외' if out_rng else ''))
     inv = pd.concat(inv_parts, ignore_index=True) if inv_parts else \
         pd.DataFrame(columns=['작성일자', '승인번호', '사업자번호', '상호', '공급가액', '세액', '종류', '방향', '파일'])
+    master = pd.concat(masters, ignore_index=True) if masters else None
     J = _vat_journal_parts(df, accts)
+    link_stats = _vat_assign_keys(J, inv, master)
+    reg_col = _vat_find_reg_col(df)
 
     # ── ① 신고기간별 ──
     def _jsum(kind, pers):
@@ -5082,9 +5213,9 @@ def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
         t = inv[inv['방향'] == direction].copy()
         if t.empty:
             return None, None
-        t['_k'] = t['상호'].apply(_vat_norm_name)
-        g = t.groupby('_k').agg(상호=('상호', 'first'), 사업자번호=('사업자번호', 'first'),
+        g = t.groupby('_k').agg(상호=('상호', 'first'), 사업자번호=('_reg', 'first'),
                                 건수=('공급가액', 'size'), 공급가액=('공급가액', 'sum'), 세액=('세액', 'sum'))
+        jnames, jbasis = {}, {}
         jt_kind = '매출세액' if direction == '매출' else '매입세액'
         cols = {}
         for kind, lab in ((('매출', '분개장 매출계정') if direction == '매출' else (None, None)),
@@ -5094,14 +5225,21 @@ def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
             p = J.get(kind)
             if p is None or p.empty:
                 continue
-            p = p.assign(_k=p['거래처'].apply(_vat_norm_name))
+            p = p[p['_k'] != '']
             cols[lab] = p.groupby('_k')['금액'].sum()
-            names = p.groupby('_k')['거래처'].first()
-            extra = [k for k in cols[lab].index if k and k not in g.index]
+            for k, sub in p.groupby('_k'):
+                jnames.setdefault(k, set()).update(sub['거래처'].unique())
+                jbasis.setdefault(k, set()).update(sub['연결기준'].unique())
+            first = p.groupby('_k').agg(거래처=('거래처', 'first'), reg=('_reg', 'first'))
+            extra = [k for k in cols[lab].index if k not in g.index]
             if extra:
-                g = pd.concat([g, pd.DataFrame({'상호': names[extra].values, '사업자번호': '', '건수': 0,
+                g = pd.concat([g, pd.DataFrame({'상호': first.loc[extra, '거래처'].values,
+                                                '사업자번호': first.loc[extra, 'reg'].values, '건수': 0,
                                                 '공급가액': 0.0, '세액': 0.0}, index=extra)])
         g = g[g.index != '']
+        g.insert(2, '분개장 거래처명', [', '.join(sorted(jnames.get(k, set()))[:5]) for k in g.index])
+        g.insert(3, '연결기준', [('상호' if not k.startswith('R') else '사업자번호 ← ' + ', '.join(
+            sorted(jbasis[k])) if k in jbasis else '사업자번호(분개장 없음)') for k in g.index])
         for lab, s in cols.items():
             g[lab] = s.reindex(g.index).fillna(0.0)
         tax_lab = '분개장 ' + ('부가세예수금' if direction == '매출' else '부가세대급금')
@@ -5149,10 +5287,16 @@ def analyze_vat_reconciliation(df: pd.DataFrame, params_list: list) -> dict:
                 f'허용차이 {tol:,.0f}원'))
     for lab, st in (('매출 거래처 대사', sales_stat), ('매입 거래처 대사', buy_stat)):
         if st:
-            doc.append((lab, ' / '.join(f'{k} {v}' for k, v in st.items()), '', '', '', '상호 정규화로 연결'))
+            doc.append((lab, ' / '.join(f'{k} {v}' for k, v in st.items()), '', '', '', '사업자번호 우선, 없으면 상호'))
+    doc += [('', '', '', '', '', ''), ('[거래처 연결기준 — 분개장 행 수]', '', '', '', '', ''),
+            ('원장 사업자번호 열', reg_col or '없음', '', '', '', '분개장에 사업자번호 열이 있으면 그 번호로 바로 연결'),
+            ('거래처목록', f'{len(master):,}건' if master is not None else '없음', '', '', '',
+             f'data/{_VAT_DIR_NAME}에 거래처코드·거래처명·사업자등록번호 목록을 넣으면 코드→상호 순으로 번호를 붙임')]
+    for kind, st in link_stats.items():
+        doc.append((kind, ' / '.join(f'{k} {v:,}' for k, v in st.items()), '', '', '', ''))
     doc += [('', '', '', '', '', ''),
-            ('[한계]', '분개장에 사업자번호가 없어 거래처는 상호로 연결합니다. 상호가 다르게 등록된 거래처는 '
-                     '계산서만/분개장만 두 줄로 나뉠 수 있습니다.', '', '', '', ''),
+            ('[한계]', '사업자번호를 못 붙인 분개장 거래처는 상호로 연결합니다(같은 상호에 번호가 여러 개면 번호 연결 안 함). '
+                     '그런 거래처는 계산서만/분개장만 두 줄로 나뉠 수 있으니 거래처목록을 넣어 보완하세요.', '', '', '', ''),
             ('', '신용카드·현금영수증 매출·매입은 목록을 받지 않으므로 신고서 칸(3·14)과 분개장 총액으로만 봅니다.',
              '', '', '', '')]
     result = {'자료현황': pd.DataFrame(doc, columns=['항목', '내용', '비고', '금액', '세액', '설명']),
