@@ -149,7 +149,7 @@ def detect_dep_input_files() -> list[tuple[str, str]]:
 
 def detect_sev_input_files() -> list[tuple[str, str]]:
     """severance_analyzer/input_data/ 내 파일별 (표시명, 파일명) 목록 반환"""
-    in_dir = ROOT / "account_analyzer" / "severance_analyzer" / 'input_data'
+    in_dir = ROOT / "account_analyzer" / "severance_analyzer_for_Non_listing_company" / 'input_data'
     if not in_dir.exists():
         return []
     _pat = re.compile(r'^severance_(.+)_information_(.+)\.xlsx$', re.IGNORECASE)
@@ -211,7 +211,7 @@ def detect_cb_input_files() -> list[tuple[str, str]]:
 
 def detect_actuarial_input_files() -> list[tuple[str, str, str]]:
     """actuarial_analyzer/input_data/ 내 (표시명, 인자종류, 파일명) 목록 — 입력파일(xlsx) + 아직 입력파일이 없는 계리보고서 PDF"""
-    in_dir = ROOT / "account_analyzer" / "actuarial_analyzer" / 'input_data'
+    in_dir = ROOT / "account_analyzer" / "actuarial_analyzer_for_listing_company" / 'input_data'
     if not in_dir.exists():
         return []
     _pat = re.compile(r'^actuarial_(.+)_information_(.+)\.xlsx$', re.IGNORECASE)
@@ -359,18 +359,18 @@ TOOLS = [
     {
         "category": "퇴직급여충당부채 검증",
         "name": "퇴직급여충당부채 검증 (severance_schedule)",
-        "desc": "⚠ 실행 전 account_analyzer/severance_analyzer/input_data/ 폴더에 severance_{회사명}_information_fy{연도}.xlsx 파일을 먼저 업로드하세요 (build_template.py로 표준 템플릿 생성 가능, 파일 안에 '당기정보'/'전기정보' 두 시트 포함).\n일반기업회계기준 퇴직금 추계액 방식 — 인원별 재직일수·급여로 당기말 잔액 재계산, 회사계상액과 자동 대사, 신규입사자/퇴사자 명단 자동 산출",
-        "cmd": ["python", str(ROOT / "account_analyzer" / "severance_analyzer" / "severance_schedule.py")],
-        "cwd": str(ROOT / "account_analyzer" / "severance_analyzer"),
+        "desc": "⚠ 실행 전 account_analyzer/severance_analyzer_for_Non_listing_company/input_data/ 폴더에 severance_{회사명}_information_fy{연도}.xlsx 파일을 먼저 업로드하세요 (build_template.py로 표준 템플릿 생성 가능, 파일 안에 '당기정보'/'전기정보' 두 시트 포함).\n일반기업회계기준 퇴직금 추계액 방식 — 인원별 재직일수·급여로 당기말 잔액 재계산, 회사계상액과 자동 대사, 신규입사자/퇴사자 명단 자동 산출",
+        "cmd": ["python", str(ROOT / "account_analyzer" / "severance_analyzer_for_Non_listing_company" / "severance_schedule.py")],
+        "cwd": str(ROOT / "account_analyzer" / "severance_analyzer_for_Non_listing_company"),
         "company": "sev_file",
         "extra": None,
     },
     {
         "category": "퇴직급여충당부채 검증",
         "name": "확정급여채무 계리보고서 검증 — 상장사 K-IFRS (actuarial_review)",
-        "desc": "⚠ 실행 전 account_analyzer/actuarial_analyzer/input_data/ 폴더에 계리평가보고서 PDF를 넣으세요. PDF를 고르면 actuarial_{회사명}_information_fy{연도}.xlsx 입력파일이 자동 생성되고, 이후에는 그 입력파일을 고르면 됩니다('기준정보'에 회사계상·운용사·분개장 금액 입력 시 대사 추가).\nK-IFRS 1019 예측단위적립방식 DBO — DBO를 재계산하지 않고 보고서 롤포워드·표 간 연결(재무상태표↔변동표↔손익·OCI)·민감도·만기·인원현황 정합성 검증, 이자비용·이자수익 재계산, 할인율 민감도 2차 보간으로 재무적가정 보험수리적손익 재추정, 할인율 vs 수익률곡선, 경험조정 규모, 회사계상 대사",
-        "cmd": ["python", str(ROOT / "account_analyzer" / "actuarial_analyzer" / "actuarial_review.py")],
-        "cwd": str(ROOT / "account_analyzer" / "actuarial_analyzer"),
+        "desc": "⚠ 실행 전 account_analyzer/actuarial_analyzer_for_listing_company/input_data/ 폴더에 계리평가보고서 PDF를 넣으세요. PDF를 고르면 actuarial_{회사명}_information_fy{연도}.xlsx 입력파일이 자동 생성되고, 이후에는 그 입력파일을 고르면 됩니다('기준정보'에 회사계상·운용사·분개장 금액 입력 시 대사 추가).\nK-IFRS 1019 예측단위적립방식 DBO — DBO를 재계산하지 않고 보고서 롤포워드·표 간 연결(재무상태표↔변동표↔손익·OCI)·민감도·만기·인원현황 정합성 검증, 이자비용·이자수익 재계산, 할인율 민감도 2차 보간으로 재무적가정 보험수리적손익 재추정, 할인율 vs 수익률곡선, 경험조정 규모, 회사계상 대사",
+        "cmd": ["python", str(ROOT / "account_analyzer" / "actuarial_analyzer_for_listing_company" / "actuarial_review.py")],
+        "cwd": str(ROOT / "account_analyzer" / "actuarial_analyzer_for_listing_company"),
         "company": "actuarial_file",
         "extra": None,
     },
