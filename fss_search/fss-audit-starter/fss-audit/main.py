@@ -14,7 +14,7 @@ import store
 
 
 def main(argv: list[str]) -> None:
-    con = store.connect(os.getenv("FSS_DB_PATH", "fss.db"))
+    con = store.connect(os.getenv("FSS_DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fss.db")))
     if len(argv) >= 3 and argv[0] == "sync":
         load_dotenv()
         key = os.getenv("FSS_API_KEY")

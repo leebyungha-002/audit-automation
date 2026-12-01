@@ -14,7 +14,7 @@ load_dotenv()
 st.set_page_config(page_title="FSS 감사 참고자료 검색", layout="wide")
 st.title("FSS 감사 참고자료 검색")
 
-con = store.connect(os.getenv("FSS_DB_PATH", "fss.db"))
+con = store.connect(os.getenv("FSS_DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fss.db")))
 APIS = list(fss_client.ENDPOINTS)
 
 # 수집·저장

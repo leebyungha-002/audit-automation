@@ -38,7 +38,7 @@ def _get(url: str) -> requests.Response:
     raise DownloadError("주소 이동이 너무 많습니다.")
 
 
-def download(api: str, item: dict, root: str = "downloads") -> Path:
+def download(api: str, item: dict, root: str | Path = Path(__file__).resolve().parent / "downloads") -> Path:
     url = html.unescape(item.get("atchfileUrl") or "").strip()
     if not url:
         raise DownloadError("첨부파일 주소가 없습니다.")
