@@ -35,12 +35,14 @@ with st.sidebar:
         else:
             failed = []
             with st.spinner("수집 중"):
-                for api, year, got, changed, err in store.collect(con, key, first, last, targets):
+                for api, ym, got, changed, err in store.collect(con, key, first, last, targets):
                     if err:
                         failed.append(api)
-                        st.error(f"{api} {year}: {err} → 이 자료는 건너뜀")
+                        st.error(f"{api} {ym}: {err}")
                     else:
-                        st.write(f"{api} {year}: 수신 {got}건, 신규/변경 {changed}건")
+                        st.write(f"{api} {ym}: 수신 {got}건, 신규/변경 {changed}건")
+            st.info(f"남은 조회: {store.remaining(con, first, last, targets)}회 "
+                    f"(개인 키는 하루 30회·1개월 단위 — 다음 날 다시 누르면 이어서 받음)")
             if failed:
                 st.warning(f"일부 실패: {', '.join(failed)}")
             else:

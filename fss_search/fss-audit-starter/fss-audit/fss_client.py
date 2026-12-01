@@ -26,6 +26,10 @@ class FssApiError(Exception):
     pass
 
 
+class FssQuotaError(FssApiError):
+    """033: 하루 조회 건수(개인 30회) 초과"""
+
+
 def clean_html(text: str) -> str:
     """이스케이프된 HTML을 일반 텍스트로 변환"""
     text = html.unescape(text or "")              # &lt;p&gt; -> <p>
@@ -39,6 +43,10 @@ def parse_response(payload: dict) -> list[dict]:
     body = payload.get("reponse") or payload.get("response")
     if not isinstance(body, dict):
         raise FssApiError(f"예상과 다른 응답 구조: {list(payload)}")
+    if str(body.get("resultCode")) == "900":  # 900: 자료가 없습니다 → 해당 기간 0건
+        return []
+    if str(body.get("resultCode")) == "033":
+        raise FssQuotaError(f"033: {body.get('resultMsg')}")
     if str(body.get("resultCode")) != "1":
         raise FssApiError(f"{body.get('resultCode')}: {body.get('resultMsg')}")
     items = body.get("result") or []

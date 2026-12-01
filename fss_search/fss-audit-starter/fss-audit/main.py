@@ -25,12 +25,13 @@ def main(argv: list[str]) -> None:
         if unknown:
             sys.exit(f"알 수 없는 자료: {', '.join(unknown)} (python main.py apis 로 확인)")
         failed = 0
-        for api, year, got, changed, err in store.collect(con, key, int(argv[1]), int(argv[2]), apis):
+        for api, ym, got, changed, err in store.collect(con, key, int(argv[1]), int(argv[2]), apis):
             if err:
                 failed += 1
-                print(f"{api} {year}: 실패 - {err} (이 자료는 건너뜀)")
+                print(f"{api} {ym}: 실패 - {err}")
             else:
-                print(f"{api} {year}: 수신 {got}건, 신규/변경 {changed}건")
+                print(f"{api} {ym}: 수신 {got}건, 신규/변경 {changed}건")
+        print(f"남은 조회: {store.remaining(con, int(argv[1]), int(argv[2]), apis)}회 (하루 30회 한도)")
         if failed:
             sys.exit(1)
     elif len(argv) == 2 and argv[0] == "search":

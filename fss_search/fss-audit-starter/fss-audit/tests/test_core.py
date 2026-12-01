@@ -20,6 +20,10 @@ def test_count_mismatch_raises():
         fss_client.parse_response(bad)
 
 
+def test_no_data_is_empty_not_error():
+    assert fss_client.parse_response({"reponse": {"resultCode": "900", "resultMsg": "자료가 없습니다."}}) == []
+
+
 def test_versioning_and_search():
     con = store.connect(":memory:")
     assert store.save(con, "주석공시", [ITEM]) == 1
@@ -60,13 +64,31 @@ def test_collect_skips_failed_api_only(monkeypatch):
     calls = []
 
     def fetch(api, start, end, key):
-        calls.append((api, start[:4]))
+        calls.append((api, start[:7]))
         if api == "A":
             raise fss_client.FssApiError("호출 실패: HTTPError")
         return [ITEM]
     monkeypatch.setattr(fss_client, "fetch", fetch)
+    monkeypatch.setattr(store, "date", type("D", (store.date,), {"today": staticmethod(lambda: store.date(2025, 2, 10))}))
+    con = store.connect(":memory:")
+    out = list(store.collect(con, "k", 2025, 2025, ["A", "B"], pause=0))
+    assert [(a, ym, e is None) for a, ym, *_, e in out] == [("A", "2025-02", False), ("B", "2025-02", True),
+                                                             ("B", "2025-01", True)]
+    assert ("A", "2025-01") not in calls
+    # 끝난 달(1월)만 기록 → 다시 돌리면 이번 달만 호출
+    calls.clear()
+    list(store.collect(con, "k", 2025, 2025, ["B"], pause=0))
+    assert calls == [("B", "2025-02")]
+    assert store.remaining(con, 2025, 2025, ["B"]) == 1
+
+
+def test_collect_stops_on_daily_quota(monkeypatch):
+    calls = []
+
+    def fetch(api, start, end, key):
+        calls.append(api)
+        raise fss_client.FssQuotaError("033: 하루 조회 건수 초과")
+    monkeypatch.setattr(fss_client, "fetch", fetch)
     con = store.connect(":memory:")
     out = list(store.collect(con, "k", 2024, 2025, ["A", "B"], pause=0))
-    assert [(a, y, e is None) for a, y, *_, e in out] == [("A", 2024, False), ("B", 2024, True),
-                                                           ("B", 2025, True)]
-    assert ("A", "2025") not in calls
+    assert len(out) == 1 and calls == ["A"]
