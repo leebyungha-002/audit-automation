@@ -322,25 +322,197 @@ def _col_index(ws, header_row, name):
     return None
 
 
+# ── 증빙종류·필수증빙 규칙 (evidence_rules.xlsx) ──────────────────────────────
+RULES_FILE = BASE_DIR / "evidence_rules.xlsx"
+ETC_TYPE = "기타"
+
+# (증빙종류, 확인항목, 자동인식 키워드) — 위에서부터 먼저 맞는 종류로 추정하므로
+# '세금계산서'가 '계산서'보다, 'packing list'가 'invoice'보다 앞에 있어야 한다.
+_DEFAULT_TYPES = [
+    ("Packing List", "품명·수량(인보이스와 일치), 포장·중량", "packing list, packinglist, 포장명세서"),
+    ("수출신고필증", "신고수리일·선적일 기간귀속, 신고금액·통화, 품목·수량, 수출자·구매자",
+     "수출신고필증, 수출신고, 수출면장, export declaration, 면장"),
+    ("B/L", "선적일(On board) 기간귀속, 송하인·수하인, 품명·수량",
+     "bill of lading, b/l, 선하증권, air waybill, airway bill, awb"),
+    ("Invoice", "거래처, 인보이스 일자, 금액·통화, 품명·수량", "commercial invoice, invoice, 인보이스"),
+    ("세금계산서", "공급자·공급받는자, 작성일자, 공급가액·세액, 품목", "전자세금계산서, 세금계산서, tax invoice"),
+    ("계산서", "공급자·공급받는자, 작성일자, 금액, 품목", "계산서"),
+    ("계약서", "계약당사자, 계약금액·단가, 인도조건(Incoterms), 결제조건, 계약기간",
+     "계약서, agreement, contract, 약정서"),
+    ("거래명세서", "거래처, 일자, 품목·수량·금액", "거래명세서, 거래명세표"),
+    ("신용카드전표", "가맹점, 일자, 금액, 업무관련성", "신용카드, 카드매출전표, 카드영수증, 매출전표"),
+    ("현금영수증", "발행처, 일자, 금액, 업무관련성", "현금영수증"),
+    ("입금·이체증", "일자, 금액, 상대방 계좌·명의", "입금증, 이체확인, 송금, remittance, 거래내역, 이체"),
+    ("급여대장", "대상기간, 인원·금액, 원장금액 일치", "급여대장, 급여명세"),
+    ("품의서", "승인권자 결재, 금액, 일자, 내용", "품의서, 지출결의, 결재"),
+    ("영수증", "발행처, 일자, 금액, 업무관련성", "영수증, receipt, 고지서, 청구서"),
+    (ETC_TYPE, "금액, 일자, 거래처, 내용", ""),
+]
+# (계정 키워드 — '+'는 모두 포함, 필수증빙 — 쉼표로 구분, '|'는 그중 하나)
+_DEFAULT_REQUIRED = [
+    ("해외+매출", "Invoice, 수출신고필증|B/L", "수출매출: 인보이스 + 선적 증빙(신고필증 또는 B/L)"),
+    ("수출", "Invoice, 수출신고필증|B/L", ""),
+    ("국내+매출", "세금계산서|계산서|거래명세서", ""),
+    ("보증금", "계약서, 입금·이체증", ""),
+    ("비품", "세금계산서|신용카드전표|영수증", ""),
+    ("급여", "급여대장", ""),
+]
+
+
+def _split(s, sep=","):
+    return [x.strip() for x in str(s or "").split(sep) if x.strip()]
+
+
+def ensure_rules_file():
+    if RULES_FILE.exists():
+        return
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "증빙종류"
+    ws.append(["증빙종류", "확인항목(쉼표 구분)", "자동인식 키워드(쉼표 구분, 위 행부터 먼저 적용)"])
+    for r in _DEFAULT_TYPES:
+        ws.append(list(r))
+    ws2 = wb.create_sheet("필수증빙")
+    ws2.append(["계정 키워드('+'는 모두 포함)", "필수증빙(쉼표 구분, '|'는 그중 하나)", "비고"])
+    for r in _DEFAULT_REQUIRED:
+        ws2.append(list(r))
+    for w, widths in ((ws, (16, 60, 60)), (ws2, (24, 44, 44))):
+        for i, width in enumerate(widths):
+            w.column_dimensions["ABC"[i]].width = width
+    wb.save(RULES_FILE)
+
+
+def load_rules():
+    """→ {'types': {종류: {'items': [...], 'keywords': [...]}}, 'required': [(키워드들, [[종류...], ...]), ...]}"""
+    ensure_rules_file()
+    types, required = {}, []
+    try:
+        wb = openpyxl.load_workbook(RULES_FILE, read_only=True, data_only=True)
+        for row in wb["증빙종류"].iter_rows(min_row=2, values_only=True):
+            if row and row[0]:
+                types[str(row[0]).strip()] = {"items": _split(row[1] if len(row) > 1 else ""),
+                                              "keywords": [k.lower() for k in _split(row[2] if len(row) > 2 else "")]}
+        for row in wb["필수증빙"].iter_rows(min_row=2, values_only=True):
+            if row and row[0] and len(row) > 1 and row[1]:
+                required.append(([k.strip() for k in str(row[0]).split("+") if k.strip()],
+                                 [_split(g, "|") for g in _split(row[1])]))
+        wb.close()
+    except Exception:
+        types = {t: {"items": _split(i), "keywords": _split(k)} for t, i, k in _DEFAULT_TYPES}
+    if ETC_TYPE not in types:
+        types[ETC_TYPE] = {"items": ["금액", "일자", "거래처", "내용"], "keywords": []}
+    return {"types": types, "required": required}
+
+
+def guess_type(text, rules):
+    t = re.sub(r"\s+", " ", str(text or "")).lower()
+    if not t.strip():
+        return ""
+    for name, d in rules["types"].items():
+        if any(k and k in t for k in d["keywords"]):
+            return name
+    return ""
+
+
+def required_groups(account, rules):
+    """계정명 → 필수 증빙 묶음 목록(각 묶음은 그중 하나면 충족). 맞는 규칙이 여러 개면 첫 규칙."""
+    a = str(account or "")
+    for kws, groups in rules["required"]:
+        if kws and all(k in a for k in kws):
+            return groups
+    return []
+
+
+def missing_required(groups, doc_types):
+    have = set(doc_types)
+    return [" 또는 ".join(g) for g in groups if not have.intersection(g)]
+
+
+# ── 페이지 범위 ──────────────────────────────────────────────────────────────
+def parse_pages(spec, n_pages):
+    """'1-2, 4' → [1, 2, 4]. 빈칸·'전체' → 모든 페이지."""
+    s = str(spec or "").strip()
+    if not s or s in ("전체", "all"):
+        return list(range(1, n_pages + 1))
+    out = []
+    for part in re.split(r"[,\s]+", s):
+        m = re.fullmatch(r"(\d+)\s*[-~]\s*(\d+)", part)
+        if m:
+            a, b = sorted((int(m.group(1)), int(m.group(2))))
+            out += range(a, b + 1)
+        elif part.isdigit():
+            out.append(int(part))
+    return [p for p in dict.fromkeys(out) if 1 <= p <= max(n_pages, 1)]
+
+
+def pages_label(pages, n_pages):
+    """[1,2,3,5] → '1-3,5'. 문서 전체면 ''."""
+    if not pages or (n_pages and pages == list(range(1, n_pages + 1))):
+        return ""
+    pages = sorted(set(pages))
+    runs, start, prev = [], pages[0], pages[0]
+    for p in pages[1:] + [None]:
+        if p is not None and p == prev + 1:
+            prev = p
+            continue
+        runs.append(f"{start}-{prev}" if start != prev else str(start))
+        if p is not None:
+            start = prev = p
+    return ",".join(runs)
+
+
+def group_pages(page_types):
+    """페이지별 추정 종류 ['Invoice','', '수출신고필증','수출신고필증'] → 연속 구간 묶음.
+
+    추정 못 한 페이지('')는 앞 문서에 붙인다(스캔본 2쪽째 등).
+    """
+    docs = []
+    for i, t in enumerate(page_types, 1):
+        if docs and (t == "" or t == docs[-1]["type"]):
+            docs[-1]["pages"].append(i)
+        else:
+            docs.append({"type": t, "pages": [i]})
+    return docs
+
+
+def doc_summary(doc, n_pages=None):
+    pl = doc.get("pages", "")
+    return f"{doc.get('type') or ETC_TYPE}{' p.' + pl if pl else ''}"
+
+
+# ── 결과 기입 ────────────────────────────────────────────────────────────────
+def exception_note(entry):
+    """예외사항 문구: 필수증빙 누락은 항상, 미확인 항목은 부적정·보류일 때만 앞에 붙인다."""
+    note = entry.get("memo", "").strip()
+    parts = []
+    if entry.get("missing"):
+        parts.append(f"[증빙누락: {', '.join(entry['missing'])}]")
+    if entry.get("result") in ("부적정", "보류"):
+        unchecked = [f"{d.get('type') or ETC_TYPE}({', '.join(d['unchecked'])})"
+                     for d in entry.get("docs", []) if d.get("unchecked")]
+        if unchecked:
+            parts.append(f"[미확인: {'; '.join(unchecked)}]")
+    return " ".join(parts + ([note] if note else []))
+
+
 def write_judgment(wb, sheet, info, excel_row, entry):
     """판정 1건을 결과 엑셀 해당 행에 기입. 서식은 건드리지 않고 값만 넣는다."""
     ws = wb[sheet]
     hr = info["header_row"]
-    checks = [k for k in CHECK_ITEMS if entry.get("checks", {}).get(k)]
     result = entry.get("result", "")
     approval = "O" if entry.get("approval") else ""
+    docs = entry.get("docs", [])
+    types_txt = ", ".join(doc_summary(d) for d in docs)
     if info["mode"] == "15번":
         mark = {"적정": "O", "부적정": "X"}.get(result, result)
-        note = entry.get("memo", "").strip()
-        unchecked = [k.replace(" 일치", "") for k in CHECK_ITEMS if k not in checks]
-        if result in ("부적정", "보류") and unchecked:
-            note = f"[미확인·불일치: {', '.join(unchecked)}] {note}".strip()
-        values = {"증빙종류": entry.get("evidence_type", ""), "증빙확인(O/X)": mark,
-                  "승인확인(O/X)": approval, "예외사항": note, "확인자": entry.get("reviewer", "")}
+        values = {"증빙종류": types_txt, "증빙확인(O/X)": mark,
+                  "승인확인(O/X)": approval, "예외사항": exception_note(entry), "확인자": entry.get("reviewer", "")}
     else:
-        values = {"감사결과": result, "대사항목": ", ".join(checks), "감사메모": entry.get("memo", ""),
-                  "증빙종류": entry.get("evidence_type", ""), "승인확인": approval,
-                  "증빙파일": ", ".join(entry.get("files", [])), "확인자": entry.get("reviewer", "")}
+        checked = "; ".join(f"{d.get('type') or ETC_TYPE}: {', '.join(d['checked'])}"
+                            for d in docs if d.get("checked"))
+        values = {"감사결과": result, "대사항목": checked, "감사메모": exception_note(entry),
+                  "증빙종류": types_txt, "승인확인": approval,
+                  "증빙파일": ", ".join(dict.fromkeys(d["file"] for d in docs)), "확인자": entry.get("reviewer", "")}
     for name, val in values.items():
         c = _col_index(ws, hr, name)
         if c is None:   # 일반 목록: 오른쪽 끝에 열 추가 (머리글 서식은 마지막 머리글 칸을 따름)
@@ -350,6 +522,36 @@ def write_judgment(wb, sheet, info, excel_row, entry):
             if ref.has_style:
                 cell._style = ref._style
         ws.cell(excel_row, c).value = val if val != "" else None
+
+
+DOC_SHEET = "증빙별확인"
+_DOC_HEADERS = ["시트", "No", "샘플", "계정", "판정", "증빙파일", "페이지", "증빙종류",
+                "확인한 항목", "미확인 항목", "증빙 메모", "필수증빙 누락", "확인자", "판정시각"]
+
+
+def write_doc_sheet(wb, progress, sheet_order):
+    """판정한 샘플의 증빙 묶음을 한 줄씩 '증빙별확인' 시트에 다시 쓴다 (조서 근거용)."""
+    from openpyxl.styles import Font, PatternFill
+    if DOC_SHEET in wb.sheetnames:
+        wb.remove(wb[DOC_SHEET])
+    ws = wb.create_sheet(DOC_SHEET)
+    ws.append(_DOC_HEADERS)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="DDEBF7")
+    for sheet in sheet_order:
+        entries = progress.get(sheet, {})
+        for erow in sorted(entries, key=lambda k: int(k)):
+            e = entries[erow]
+            docs = e.get("docs") or [{}]
+            for d in docs:
+                ws.append([sheet.replace(SAMPLING_PREFIX + "_", ""), e.get("no"), e.get("key"), e.get("account"),
+                           e.get("result"), d.get("file"), d.get("pages") or "전체", d.get("type"),
+                           ", ".join(d.get("checked", [])), ", ".join(d.get("unchecked", [])), d.get("note"),
+                           ", ".join(e.get("missing", [])), e.get("reviewer"), e.get("time")])
+    for i, w in enumerate((18, 5, 20, 16, 7, 36, 8, 14, 40, 30, 30, 20, 8, 16), 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    ws.freeze_panes = "A2"
 
 
 def save_workbook(wb, out_xlsx):
