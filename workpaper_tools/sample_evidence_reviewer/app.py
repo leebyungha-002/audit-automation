@@ -127,14 +127,13 @@ if ss.get("src") != str(sample_path):
     try:
         src_wb = openpyxl.load_workbook(sample_path, data_only=True)
         ss.sheets = {s: core.read_sheet(src_wb[s]) for s in core.review_sheets(src_wb)}
-        ss.out_wb = core.open_output_workbook(sample_path, out_xlsx)
+        ss.out_wb, ss.progress, ss.notice = core.prepare_output(sample_path, out_xlsx, out_json, set(ss.sheets))
     except PermissionError:
         st.error("파일이 엑셀에서 열려 있어 읽지 못했습니다. 닫은 뒤 새로고침하세요.")
         st.stop()
     except Exception as e:
         st.error(f"엑셀을 읽지 못했습니다: {e}")
         st.stop()
-    ss.progress = core.load_progress(out_json)
     ss.src = str(sample_path)
     ss.pos = {}
     ss.save_error = None
@@ -178,6 +177,8 @@ with st.sidebar:
                            width="stretch")
     if ss.get("save_error"):
         st.warning(ss.save_error)
+if ss.get("notice"):
+    st.info(ss.notice)
 
 
 def go(i):

@@ -57,15 +57,34 @@ def save_settings(**kw):
 
 
 # ── 샘플 목록 파일 후보 ────────────────────────────────────────────────────────
+SAMPLING_PREFIX = "15_감사샘플링"
+
+
+def _has_sampling_sheets(path):
+    """통합 결과 파일에 15번 시트가 있는지 — workbook.xml만 읽어 빠르게 확인."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return SAMPLING_PREFIX in z.read("xl/workbook.xml").decode("utf-8", "ignore")
+    except Exception:
+        return False
+
+
 def list_sample_files():
-    """input/ 의 엑셀 + journal_analyzer/<회사>/results/15_감사샘플링_*.xlsx."""
+    """input/ 의 엑셀 + journal_analyzer/<회사>/results/ 의 15번 결과.
+
+    15번만 따로 돌린 파일(15_감사샘플링_날짜.xlsx)과, 전체 실행한 통합 파일
+    (분석결과_<회사>.xlsx) 중 15번 시트가 들어 있는 것 둘 다 표시한다.
+    """
     files = []
     if INPUT_DIR.exists():
         files += sorted(p for p in INPUT_DIR.glob("*.xls*") if not p.name.startswith("~$"))
     ja = ROOT / "journal_analyzer"
     if ja.exists():
-        files += sorted((p for p in ja.glob("*/results/15_*.xlsx") if not p.name.startswith("~$")),
-                        key=lambda p: (p.parent.parent.name, p.name))
+        cands = [p for p in ja.glob("*/results/15_*.xlsx")]
+        cands += [p for p in ja.glob("*/results/분석결과_*.xlsx") if _has_sampling_sheets(p)]
+        files += sorted((p for p in cands if not p.name.startswith("~$")),
+                        key=lambda p: (p.parent.parent.name, not p.name.startswith("분석결과"), p.name))
     return files
 
 
@@ -111,7 +130,10 @@ def _norm(v):
 
 
 def review_sheets(wb):
-    return [s for s in wb.sheetnames if not any(k in s for k in SKIP_SHEETS)] or list(wb.sheetnames)
+    names = wb.sheetnames
+    if any(s.startswith(SAMPLING_PREFIX) for s in names):   # 통합 결과 파일: 15번 시트만
+        names = [s for s in names if s.startswith(SAMPLING_PREFIX)]
+    return [s for s in names if not any(k in s for k in SKIP_SHEETS)] or list(names)
 
 
 def read_sheet(ws):
@@ -192,13 +214,41 @@ def save_progress(json_path, progress):
     tmp.replace(json_path)
 
 
-def open_output_workbook(src, out_xlsx):
-    """결과 엑셀이 없으면 원본을 복사해 만든다 (원본은 절대 수정하지 않음)."""
-    out_xlsx = Path(out_xlsx)
+def prepare_output(src, out_xlsx, out_json, keep_sheets):
+    """결과 엑셀·진행 상태를 준비한다 → (workbook, progress, 안내문구).
+
+    - 결과 엑셀이 없으면 원본을 복사해 만든다 (원본은 절대 수정하지 않음). 통합 결과 파일
+      (분석결과_<회사>.xlsx)이면 검토할 15번 시트와 실행정보만 남겨 저장이 느려지지 않게 한다.
+    - 분석결과_<회사>.xlsx는 전체 재실행 때 같은 이름으로 덮어써지므로, 원본 수정시각이
+      진행 기록과 다르면 샘플이 바뀐 것으로 보고 이전 검토결과를 '_이전_시각' 이름으로 옮긴 뒤 새로 시작.
+    """
+    src, out_xlsx, out_json = Path(src), Path(out_xlsx), Path(out_json)
+    mtime = round(src.stat().st_mtime, 3)
+    progress = load_progress(out_json)
+    notice = None
+    old = progress.get("_source_mtime")
+    if old is not None and old != mtime:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        for p in (out_xlsx, out_json):
+            if p.exists():
+                p.replace(p.with_name(f"{p.stem}_이전_{stamp}{p.suffix}"))
+        notice = (f"원본 파일이 지난 검토 이후 다시 만들어졌습니다(샘플이 바뀌었을 수 있음). "
+                  f"이전 검토결과는 output/ 에 '_이전_{stamp}' 이름으로 보관하고 새로 시작합니다.")
+        progress = {}
     if not out_xlsx.exists():
         out_xlsx.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, out_xlsx)
-    return openpyxl.load_workbook(out_xlsx)
+        wb = openpyxl.load_workbook(out_xlsx)
+        extra = [s for s in wb.sheetnames if s not in keep_sheets and not any(k in s for k in SKIP_SHEETS)]
+        if extra and len(extra) < len(wb.sheetnames):
+            for s in extra:
+                wb.remove(wb[s])
+            wb.save(out_xlsx)
+    else:
+        wb = openpyxl.load_workbook(out_xlsx)
+    progress["_source_mtime"] = mtime
+    save_progress(out_json, progress)
+    return wb, progress, notice
 
 
 def _col_index(ws, header_row, name):
