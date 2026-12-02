@@ -12,6 +12,7 @@
   (3) 회사계상·외부증빙 대사 — 재무제표 계상액, 운용사 잔고·지급액, 분개장 지급액, 재직자 명부
 
 입력: input_data/actuarial_<회사>_information_fy<연도>.xlsx
+대체어: input_data/actuarial_<회사>_names.xlsx (비식별 PDF의 바뀐 이름 → 실제 이름, 첫 실행 시 자동 생성)
   - '기준정보' 시트: 계리보고서 PDF 파일명, 회사계상 금액 등(빈칸이면 해당 대사 생략)
   - '보고서값' 시트: PDF에서 자동 추출한 보고서 수치. 최초 실행 시 PDF를 읽어 채우고, 이후에는 이 시트를
     그대로 사용한다 — 다른 계리법인 보고서라 추출이 틀린 칸은 감사인이 직접 고쳐 쓰면 된다(--reparse 로 재추출).
@@ -884,7 +885,7 @@ def _fmt_cell(cell, v, fmt):
         cell.number_format = {"amt": AMT_FMT, "pct": PCT_FMT, "num": "#,##0.00"}.get(fmt, "General")
 
 
-def write_output(path, company, data, rows, period):
+def write_output(path, company, data, rows, period, name_pairs=None):
     wb = openpyxl.Workbook()
 
     # ── 검증요약 ──
@@ -1106,12 +1107,76 @@ def write_output(path, company, data, rows, period):
     for col, w in zip("ABCDEFG", (26, 18, 14, 14, 18, 10, 12)):
         ws.column_dimensions[col].width = w
 
+    if name_pairs:
+        restore_names_in_workbook(wb, name_pairs)
     wb.save(path)
 
 
 # ════════════════════════════════════════════════════════════════
 # 실행
 # ════════════════════════════════════════════════════════════════
+# ── 대체어(비식별) 복원 ─────────────────────────────────────────
+# 보안상 회사명 등을 바꿔 놓은 PDF(예: 'T사')를 쓸 때, 결과물에는 실제 이름이 나오도록
+# input_data/actuarial_<회사>_names.xlsx 의 [대체목록]으로 되돌린다.
+# 형식은 pdf_redactor 규칙 파일과 같음(원문 | 대체어 | 사용 | 비고) — 그 규칙 파일을 복사해 써도 된다.
+NAME_SHEET = "대체목록"
+
+
+def names_path(key):
+    return os.path.join(INPUT_DIR, f"actuarial_{key}_names.xlsx")
+
+
+def create_names_template(path, aliases=()):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = NAME_SHEET
+    ws.append(["원문", "대체어", "사용", "비고"])
+    _style_header(ws, 1, 4)
+    for a in aliases:
+        ws.append(["", a, "Y", "PDF에 표기된 대체어 — '원문'에 실제 이름 입력"])
+    ws.append([])
+    ws.append(["※ 원문=실제 이름, 대체어=PDF(보고서)에 바뀌어 적힌 이름. 결과 파일의 대체어를 원문으로 되돌립니다."])
+    ws.append(["※ 사용이 N이거나 원문·대체어 중 하나가 빈칸인 행은 무시합니다. pdf_redactor 규칙 파일을 복사해 써도 됩니다."])
+    for col, w in zip("ABCD", (30, 20, 8, 50)):
+        ws.column_dimensions[col].width = w
+    wb.save(path)
+
+
+def load_name_pairs(path):
+    """[(대체어, 원문)] — 긴 대체어부터 바꿔 부분 겹침 방지"""
+    if not os.path.exists(path):
+        return []
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        ws = wb[NAME_SHEET] if NAME_SHEET in wb.sheetnames else wb.worksheets[0]
+        pairs = []
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            row = list(row) + [None] * 3
+            real, alias, use = (str(x).strip() if x is not None else "" for x in row[:3])
+            if real and alias and real != alias and use.upper() != "N" and not real.startswith("※"):
+                pairs.append((alias, real))
+    finally:
+        wb.close()
+    return sorted(set(pairs), key=lambda x: -len(x[0]))
+
+
+def restore_names(v, pairs):
+    if isinstance(v, str):
+        for alias, real in pairs:
+            v = v.replace(alias, real)
+    return v
+
+
+def restore_names_in_workbook(wb, pairs):
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                if isinstance(c.value, str):
+                    nv = restore_names(c.value, pairs)
+                    if nv != c.value:
+                        c.value = nv
+
+
 def _safe_name(s):
     return re.sub(r'[\\/:*?"<>|\s]+', "_", str(s)).strip("_") or "company"
 
@@ -1209,12 +1274,27 @@ def main():
     if not data["meta"].get("기준일"):
         sys.exit("[오류] 보고서 기준일을 찾지 못했습니다 — '보고서값' 시트 메타/기준일을 입력하세요.")
 
-    company = _safe_name(info.get("회사명") or re.sub(r"^actuarial_|_information.*$", "", os.path.basename(info_path)))
+    key = re.sub(r"^actuarial_|_information.*$", "", os.path.basename(info_path))
+    company = _safe_name(info.get("회사명") or key)
+
+    # 대체어 복원 파일 — 없으면 보고서 표지 회사명을 대체어로 채운 템플릿 생성
+    npath = names_path(key)
+    cover = str(data["meta"].get("회사명(표지)") or "").strip()
+    if not os.path.exists(npath):
+        create_names_template(npath, [cover] if cover else [])
+        print(f"대체어 파일 생성: {os.path.basename(npath)} — 보고서의 바뀐 이름을 실제 이름으로 되돌리려면 '원문'을 채우세요.")
+    name_pairs = load_name_pairs(npath)
+    if name_pairs:
+        print(f"대체어 복원 {len(name_pairs)}건 적용: " + ", ".join(f"{a}→{r}" for a, r in name_pairs))
+        data["meta"]["회사명(표지)"] = restore_names(cover, name_pairs) or None
+    # 결과 제목의 회사명: 기준정보 회사명 > 복원된 표지 회사명 > 파일명의 회사 키
+    title_name = info.get("회사명") or (data["meta"]["회사명(표지)"] if cover and data["meta"]["회사명(표지)"] != cover else None) or key
+
     checks, period = run_checks(data, info)
     base = data["meta"]["기준일"]
     base_s = base.strftime("%Y%m%d") if hasattr(base, "strftime") else str(base)
     out = os.path.join(OUTPUT_DIR, f"actuarial_review_{company}_{base_s}.xlsx")
-    write_output(out, company, data, checks, period)
+    write_output(out, title_name, data, checks, period, name_pairs)
 
     cnt = {}
     for x in checks:

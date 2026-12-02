@@ -40,3 +40,6 @@ workpaper_tools/pdf_redactor/rules/*
 
 # actuarial_analyzer: 계리보고서 PDF 원본은 커밋 금지
 account_analyzer/actuarial_analyzer_for_listing_company/input_data/*.pdf
+
+# 계리앱 대체어 파일 — 실제 회사명 포함, 커밋 금지
+account_analyzer/actuarial_analyzer_for_listing_company/input_data/actuarial_*_names.xlsx

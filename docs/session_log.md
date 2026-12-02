@@ -4086,3 +4086,15 @@ blue sky가 검토는 내일 이어서 하기로 함. 오늘 작업 종료.
 3. 계리보고서 앱 명부 검증 ①~⑥ 구현
 
 ---
+
+## 2026-12-02 13:00
+
+**완료 작업**: 계리앱(actuarial_analyzer) 경남 실행 문제 해결 — 입력파일명 규칙 위반(템플릿명 사용)·런처의 read_only 파일 미close로 엑셀 저장 공유위반·PDF 파일명 확장자 누락 인식. 비식별 PDF 대체어 복원 기능 추가(input_data/actuarial_<회사>_names.xlsx, pdf_redactor 규칙과 같은 형식, 첫 실행 시 표지 회사명으로 자동 생성, gitignore)
+**변경 파일**: launcher.py, account_analyzer/actuarial_analyzer_for_listing_company/actuarial_review.py, .gitignore
+**미해결 이슈**: 경남 대체어 파일 '원문'(실제 회사명) 미입력. 샘플 PDF가 경남 PDF로 이름이 바뀌어 sample 입력파일은 실행 불가. input_data의 엑셀 저장실패 임시파일 정리 여부 미확인
+**다음 할 일**:
+1. 경남 기준정보 회사계상·외부증빙 금액 입력 후 재실행
+2. 계리보고서 앱 명부 검증 ①~⑥ 구현
+3. 금감원 sync 재실행 결과 확인
+
+---
