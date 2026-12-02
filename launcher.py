@@ -221,14 +221,19 @@ def detect_actuarial_input_files() -> list[tuple[str, str, str]]:
             m = _pat.match(f.name)
             if m:
                 files.append((f'{m.group(1)}  [{m.group(2)}]', '--file', f.name))
+                wb = None
                 try:
                     import openpyxl
-                    ws = openpyxl.load_workbook(f, read_only=True)['기준정보']
-                    for row in ws.iter_rows(min_row=2, values_only=True):
+                    # read_only 모드는 파일 핸들을 계속 붙잡으므로 반드시 close() — 안 하면 엑셀 저장 시 공유 위반
+                    wb = openpyxl.load_workbook(f, read_only=True)
+                    for row in wb['기준정보'].iter_rows(min_row=2, values_only=True):
                         if row and row[0] == '계리보고서 PDF 파일명' and row[1]:
                             used_pdfs.add(str(row[1]).strip())
                 except Exception:
                     pass
+                finally:
+                    if wb is not None:
+                        wb.close()
     for f in sorted(in_dir.iterdir()):
         if f.is_file() and f.suffix.lower() == '.pdf' and f.name not in used_pdfs:
             files.append((f'[PDF·입력파일 자동생성] {f.name}', '--pdf', f.name))
