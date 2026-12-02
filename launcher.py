@@ -228,7 +228,8 @@ def detect_actuarial_input_files() -> list[tuple[str, str, str]]:
                     wb = openpyxl.load_workbook(f, read_only=True)
                     for row in wb['기준정보'].iter_rows(min_row=2, values_only=True):
                         if row and row[0] == '계리보고서 PDF 파일명' and row[1]:
-                            used_pdfs.add(str(row[1]).strip())
+                            _pn = str(row[1]).strip()
+                            used_pdfs.add(_pn if _pn.lower().endswith('.pdf') else _pn + '.pdf')
                 except Exception:
                     pass
                 finally:

@@ -1116,6 +1116,14 @@ def _safe_name(s):
     return re.sub(r'[\\/:*?"<>|\s]+', "_", str(s)).strip("_") or "company"
 
 
+def _pdf_name(info):
+    """기준정보의 PDF 파일명 — 확장자(.pdf)를 빼고 적어도 인식"""
+    name = str(info.get("계리보고서 PDF 파일명") or "").strip()
+    if name and not name.lower().endswith(".pdf"):
+        name += ".pdf"
+    return name
+
+
 def _find_info_for_pdf(pdf_name):
     for p in glob.glob(os.path.join(INPUT_DIR, "actuarial_*_information_*.xlsx")):
         if os.path.basename(p).startswith("~$"):
@@ -1124,7 +1132,7 @@ def _find_info_for_pdf(pdf_name):
             info, _ = read_info(p)
         except Exception:
             continue
-        if str(info.get("계리보고서 PDF 파일명") or "").strip() == pdf_name:
+        if _pdf_name(info) == pdf_name:
             return p
     return None
 
@@ -1185,7 +1193,7 @@ def main():
     if args.fiscal_month and not info.get("결산월"):
         info["결산월"] = args.fiscal_month
     if parsed is None and (args.reparse or not rows):
-        pdf_name = str(info.get("계리보고서 PDF 파일명") or "").strip()
+        pdf_name = _pdf_name(info)
         pdf_path = os.path.join(INPUT_DIR, pdf_name)
         if not pdf_name or not os.path.exists(pdf_path):
             sys.exit("[오류] '보고서값' 시트가 비어 있고 '계리보고서 PDF 파일명'의 PDF를 찾을 수 없습니다.")
