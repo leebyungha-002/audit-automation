@@ -465,16 +465,16 @@ TOOLS = [
         "category": "증빙 대사",
         "name": "감사 샘플 증빙 대사 (sample_evidence_reviewer)",
         "desc": "샘플 목록과 증빙(이미지·PDF·엑셀)을 나란히 띄워 적정/부적정/보류를 판정하는 브라우저 화면.\n"
-                "샘플 목록: workpaper_tools/sample_evidence_reviewer/input/ 의 엑셀, 또는 journal_analyzer 15번 감사샘플링 결과(회사별 자동 표시 — 빈 증빙확인 칸을 채움).\n"
+                "▶ 회사를 고르고 실행 → 그 회사 journal_analyzer/<회사>/results/ 의 15번 감사샘플링 결과(15_감사샘플링_날짜.xlsx 또는 분석결과_<회사>.xlsx)가 샘플 목록에 표시됨(빈 증빙확인 칸을 채움). input/ 폴더 엑셀도 함께 표시.\n"
                 "증빙 폴더: 파일명에 증빙번호·샘플번호·전표번호가 들어 있으면 자동 연결(하위 폴더 포함).\n"
                 "판정할 때마다 output/<원본명>_검토결과.xlsx 에 자동 저장되고, 다시 열면 이어서 검토. 원본은 수정하지 않음.\n"
                 "⚠ 사용을 마치면 [중지]를 눌러 서버를 종료하세요.",
         "cmd": ["python", "-m", "streamlit", "run",
                 str(ROOT / "workpaper_tools" / "sample_evidence_reviewer" / "app.py"),
-                "--browser.gatherUsageStats", "false"],
+                "--browser.gatherUsageStats", "false", "--"],   # '--' 뒤 --company 는 app.py 인자
         "cwd": str(ROOT / "workpaper_tools" / "sample_evidence_reviewer"),
-        "company": None,
-        "extra": None,
+        "company": "journal",
+        "extra": "company_flag",
     },
     {
         "category": "주석 검증",

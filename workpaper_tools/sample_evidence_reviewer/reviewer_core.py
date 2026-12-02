@@ -70,22 +70,40 @@ def _has_sampling_sheets(path):
         return False
 
 
-def list_sample_files():
-    """input/ 의 엑셀 + journal_analyzer/<회사>/results/ 의 15번 결과.
+def list_sample_files(company=None):
+    """journal_analyzer/<회사>/results/ 의 15번 결과 + input/ 의 엑셀.
 
     15번만 따로 돌린 파일(15_감사샘플링_날짜.xlsx)과, 전체 실행한 통합 파일
     (분석결과_<회사>.xlsx) 중 15번 시트가 들어 있는 것 둘 다 표시한다.
+    company(런처에서 선택)를 주면 그 회사 결과만 보여준다.
     """
     files = []
-    if INPUT_DIR.exists():
-        files += sorted(p for p in INPUT_DIR.glob("*.xls*") if not p.name.startswith("~$"))
     ja = ROOT / "journal_analyzer"
     if ja.exists():
-        cands = [p for p in ja.glob("*/results/15_*.xlsx")]
-        cands += [p for p in ja.glob("*/results/분석결과_*.xlsx") if _has_sampling_sheets(p)]
+        co = company or "*"
+        cands = [p for p in ja.glob(f"{co}/results/15_*.xlsx")]
+        cands += [p for p in ja.glob(f"{co}/results/분석결과_*.xlsx") if _has_sampling_sheets(p)]
         files += sorted((p for p in cands if not p.name.startswith("~$")),
                         key=lambda p: (p.parent.parent.name, not p.name.startswith("분석결과"), p.name))
+    if INPUT_DIR.exists():   # 증빙 엑셀이 섞여 있어도 샘플 목록 모양(번호 열 머리글)인 것만
+        files += sorted(p for p in INPUT_DIR.glob("*.xls*")
+                        if not p.name.startswith("~$") and _looks_like_sample_list(p))
     return files
+
+
+def _looks_like_sample_list(path):
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True)
+        try:
+            for ws in wb.worksheets[:5]:
+                for row in ws.iter_rows(max_row=15, values_only=True):
+                    if any(any(k in _norm(v) for k in KEY_PRIORITY) for v in row if v is not None):
+                        return True
+        finally:
+            wb.close()
+    except Exception:
+        pass
+    return False
 
 
 def file_label(p: Path):
@@ -197,6 +215,52 @@ def match_evidence(files, key):
     pat = re.compile(r"(?<![0-9A-Za-z])" + re.escape(key) + r"(?![0-9A-Za-z])", re.IGNORECASE)
     hits = [p for p in files if pat.search(p.name)]
     return sorted(hits, key=lambda p: (p.stem.lower() != key.lower(), p.name))
+
+
+def _plain(s):
+    return re.sub(r"\s+", "", str(s)).lower()
+
+
+def sheet_aliases(sheet):
+    """시트명 → 증빙 파일명 앞부분으로 쓰일 수 있는 이름들.
+
+    '15_감사샘플링_운반비(도)_차' → {'운반비(도)', '운반비', '운반비(도)_차', ...}
+    (분석 접두어·방향(_차/_대/_양)·괄호 구분을 뗀 형태까지)
+    """
+    base = sheet[len(SAMPLING_PREFIX) + 1:] if sheet.startswith(SAMPLING_PREFIX + "_") else sheet
+    names = {base}
+    nodir = re.sub(r"_(차|대|양)$", "", base)
+    names.add(nodir)
+    for n in list(names):
+        names.add(re.sub(r"\([^)]*\)", "", n))
+    return {_plain(n) for n in names if n}
+
+
+# 파일명 앞부분 '<이름>_<번호>[.<번호>...]' — 번호는 3자리까지(뒤에 붙는 날짜 20260710과 구분).
+# '판관비_7.8.20260704_태웅로직스.pdf' → ('판관비', [7, 8])
+_SHEET_NO_RE = re.compile(r"^(.+?)_(\d{1,3}(?:\.\d{1,3})*)(?=[._\s\-(\[]|$)")
+
+
+def parse_sheet_no(path):
+    m = _SHEET_NO_RE.match(Path(path).stem)
+    if not m:
+        return None, []
+    return _plain(m.group(1)), [int(x) for x in m.group(2).split(".")]
+
+
+def match_by_sheet_no(files, sheet, no):
+    """'시트명_No' 규칙으로 이름 붙인 증빙 (회사가 샘플 목록 순번대로 증빙을 준 경우)."""
+    try:
+        no = int(float(no))
+    except (TypeError, ValueError):
+        return []
+    aliases = sheet_aliases(sheet)
+    hits = []
+    for p in files:
+        name, nums = parse_sheet_no(p)
+        if name in aliases and no in nums:
+            hits.append(p)
+    return sorted(hits, key=lambda p: p.name)
 
 
 # ── 진행 상태 저장/복구 ───────────────────────────────────────────────────────

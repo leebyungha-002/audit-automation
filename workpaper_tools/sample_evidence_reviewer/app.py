@@ -83,25 +83,43 @@ def show_evidence(path: Path, key):
         st.error(f"증빙을 표시하지 못했습니다: {e}")
 
 
+# ── 런처에서 고른 회사 (streamlit run app.py -- --company <회사>) ───────────
+def _arg_company():
+    a = sys.argv[1:]
+    if "--company" in a and a.index("--company") + 1 < len(a):
+        return a[a.index("--company") + 1].strip() or None
+    return None
+
+
+company = _arg_company()
+sfx = f"__{company}" if company else ""   # 마지막 파일·증빙 폴더는 회사별로 기억
+
 # ── 사이드바: 파일·폴더 선택 ────────────────────────────────────────────────
 settings = core.load_settings()
 with st.sidebar:
     st.title("📋 감사 샘플 증빙 대사")
+    if company:
+        st.markdown(f"**회사: {company}**")
 
-    files = core.list_sample_files()
+    files = core.list_sample_files(company)
     labels = [core.file_label(p) for p in files]
-    last = settings.get("sample_file", "")
+    last = settings.get("sample_file" + sfx, "")
     opts = ["(직접 경로 입력)"] + labels
-    default_idx = (labels.index(core.file_label(Path(last))) + 1) if last and Path(last) in files else 0
+    if last and Path(last) in files:
+        default_idx = files.index(Path(last)) + 1
+    else:   # 처음 열면 그 회사 결과 중 첫 파일(통합 분석결과 우선)
+        default_idx = 1 if files and company and files[0].parent.parent.name == company else 0
+    if company and not any(p.parent.parent.name == company for p in files):
+        st.warning(f"{company}의 15번 감사샘플링 결과가 없습니다. journal_analyzer에서 15번을 먼저 실행하거나 직접 경로를 입력하세요.")
     choice = st.selectbox("샘플 목록 엑셀", opts, index=default_idx,
-                          help="input/ 폴더 엑셀과 journal_analyzer 회사별 15번 감사샘플링 결과가 표시됩니다.")
+                          help="선택한 회사의 15번 감사샘플링 결과와 input/ 폴더 엑셀이 표시됩니다.")
     if choice == opts[0]:
         manual = st.text_input("샘플 목록 엑셀 전체 경로", value=last if last and Path(last) not in files else "")
         sample_path = Path(manual.strip().strip('"')) if manual.strip() else None
     else:
         sample_path = files[labels.index(choice)]
 
-    ev_folder = st.text_input("증빙 폴더 경로 (하위 폴더 포함)", value=settings.get("evidence_folder", ""))
+    ev_folder = st.text_input("증빙 폴더 경로 (하위 폴더 포함)", value=settings.get("evidence_folder" + sfx, ""))
     ev_folder = ev_folder.strip().strip('"')
     reviewer = st.text_input("확인자", value=settings.get("reviewer", ""))
 
@@ -118,7 +136,8 @@ if not sample_path or not sample_path.exists():
         st.error(f"파일을 찾을 수 없습니다: {sample_path}")
     st.stop()
 
-core.save_settings(sample_file=str(sample_path), evidence_folder=ev_folder, reviewer=reviewer)
+core.save_settings(**{"sample_file" + sfx: str(sample_path), "evidence_folder" + sfx: ev_folder,
+                      "reviewer": reviewer})
 
 # ── 파일 열기 (파일이 바뀔 때만) ────────────────────────────────────────────
 out_xlsx, out_json = core.output_paths(sample_path)
@@ -191,6 +210,11 @@ erow = str(row["excel_row"])
 saved = prog.get(erow, {})
 key_val = core._norm(row["values"].get(key_col))
 matches = core.match_evidence(ev_files, key_val) if ev_files else []
+match_how = key_col
+if ev_files and not matches and "No" in row["values"]:
+    # 회사가 '시트명_No' 규칙(예: 판관비_1.20260710_건강보험.pdf)으로 증빙을 준 경우
+    matches = core.match_by_sheet_no(ev_files, sheet, row["values"]["No"])
+    match_how = "시트명_No"
 
 top = st.columns([3, 1, 1, 1, 2])
 top[0].subheader(f"{sheet} — {idx + 1} / {total}")
@@ -236,7 +260,9 @@ with right:
             default=[n for n in default if n in all_names], key=f"files_{sheet}_{erow}")
         chosen = [p for p in matches + others if fname(p) in chosen_names]
         if not matches and not saved.get("files"):
-            st.warning(f"파일명에 [{key_val or '(빈칸)'}]가 들어 있는 증빙이 없습니다. 위에서 직접 고르세요.")
+            st.warning(f"파일명에 [{key_val or '(빈칸)'}]가 들어 있거나 '시트명_No' 규칙에 맞는 증빙이 없습니다. 위에서 직접 고르세요.")
+        elif matches and match_how == "시트명_No":
+            st.caption("‘시트명_No’ 파일명 규칙으로 연결됨")
         if chosen:
             tabs = st.tabs([p.name for p in chosen]) if len(chosen) > 1 else [st.container()]
             for t, p in zip(tabs, chosen):
