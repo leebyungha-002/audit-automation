@@ -43,3 +43,9 @@ account_analyzer/actuarial_analyzer_for_listing_company/input_data/*.pdf
 
 # 계리앱 대체어 파일 — 실제 회사명 포함, 커밋 금지
 account_analyzer/actuarial_analyzer_for_listing_company/input_data/actuarial_*_names.xlsx
+
+# sample_evidence_reviewer: 샘플 목록·증빙·검토결과·설정(경로)은 커밋 금지
+workpaper_tools/sample_evidence_reviewer/input/*
+workpaper_tools/sample_evidence_reviewer/output/*
+workpaper_tools/sample_evidence_reviewer/settings.json
+!workpaper_tools/sample_evidence_reviewer/*/.gitkeep

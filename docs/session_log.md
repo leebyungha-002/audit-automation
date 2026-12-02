@@ -4110,3 +4110,15 @@ blue sky가 검토는 내일 이어서 하기로 함. 오늘 작업 종료.
 3. 계리보고서 앱 명부 검증 ①~⑥ 구현
 
 ---
+
+## 2026-12-02 14:50
+
+**완료 작업**: `Python_Program/Audit_Sample_test`의 증빙 대사 Streamlit 앱을 `workpaper_tools/sample_evidence_reviewer/`로 옮겨 고침 — PDF·엑셀 증빙 표시, 판정마다 output/ 엑셀+JSON 자동 저장·이어서 검토, 파일명 경계 매칭('_1'≠'_10'), 시트 선택·원본 서식 유지, journal_analyzer 15번 감사샘플링 결과의 증빙확인 칸(증빙종류·O/X·승인·예외사항·확인자) 직접 기입. 런처 [증빙 대사] 추가. AppTest로 감사샘플_1(3건)·graphy 15번 결과 기입·재시작 복구 검증
+**변경 파일**: workpaper_tools/sample_evidence_reviewer/(app.py, reviewer_core.py, run_app.bat, README.md), launcher.py, .gitignore
+**미해결 이슈**: 실제 브라우저 화면 확인은 blue sky 미실행. 원래 폴더(Audit_Sample_test)는 그대로 둠. input/ 테스트 데이터(그래피 기타매출 3건)는 로컬에만
+**다음 할 일**:
+1. 실제 15번 결과 + 증빙 폴더로 화면 사용해 보고 불편 사항 반영
+2. (선택) 증빙에서 금액·일자·거래처 OCR 자동 대조
+3. 경남 계리앱 이어서
+
+---
