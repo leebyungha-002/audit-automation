@@ -65,6 +65,11 @@ def _split_page_title(pages: list[dict], prof: dict) -> list[dict]:
 def _split_anchor(pages: list[dict], prof: dict) -> list[dict]:
     pat = re.compile(prof["pattern"])
     lines = [(p["page"], ln) for p in pages for ln in p["text"].splitlines()]
+    if prof.get("end_pattern"):  # 사례집 끝의 기공개 목록 등: 이 줄부터는 사례가 아니다
+        end_pat = re.compile(prof["end_pattern"])
+        cut = next((i for i, (_, ln) in enumerate(lines) if end_pat.match(ln.strip())), None)
+        if cut is not None:
+            lines = lines[:cut]
     starts: list[tuple[int, str]] = []  # (구간 시작 줄 인덱스, 제목)
     for i, (_, ln) in enumerate(lines):
         if not pat.match(ln.strip()):

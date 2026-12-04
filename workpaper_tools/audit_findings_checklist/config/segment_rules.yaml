@@ -19,6 +19,8 @@ profiles:
     type: anchor
     min_hits: 1
     pattern: '^(?:(?:심사\s*[·ㆍ‧.]?\s*)?감리\s*지적\s*사례\s*)?FSS/\d{4}-\d{2}'
+    # 반기 사례집 끝의 "※ 旣 공개목록"(과거 사례 번호표)은 사례가 아니므로 그 줄부터 버린다
+    end_pattern: '^(?:※\s*)?(?:\(참고\)\s*)?(?:旣|기)\s*공개\s*목록\s*$'
     title_mode: anchor_plus_next
     title_lines: 0
 
