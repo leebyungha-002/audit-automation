@@ -396,9 +396,16 @@ def build_schedule_table(assets: list, fiscal_month: int, target_fy: str, interi
 
         당기상각비_차이 = None if company_dep_f is None else r["당기감가상각비"] - company_dep_f
 
+        warning = r["warning"]
+        # 장부가 1,000원(법인세법상 잔존가액)만 남고 회사계상 상각비와도 차이가 없는 자산은
+        # 처분 전까지 매년 명세에 남을 뿐 문제가 아니므로 '내용연수초과' 경고(및 색칠)를 띄우지 않는다.
+        if (warning and "내용연수초과" in warning and abs(기말장부가액 - 1000) < 1
+                and 당기상각비_차이 is not None and abs(당기상각비_차이) < 1):
+            warning = " / ".join(w for w in warning.split(" / ") if "내용연수초과" not in w)
+
         비고 = a.get("비고") or ""
-        if r["warning"]:
-            비고 = f"{비고} / {r['warning']}".strip(" /")
+        if warning:
+            비고 = f"{비고} / {warning}".strip(" /")
         if disposed_in_fy:
             비고 = f"{비고} / 당기 처분(취득원가·상각누계액 전액 제거)".strip(" /")
 
