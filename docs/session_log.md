@@ -4158,3 +4158,15 @@ blue sky가 검토는 내일 이어서 하기로 함. 오늘 작업 종료.
 3. 경남 계리앱 이어서
 
 ---
+
+## 2026-12-04 13:05
+
+**완료 작업**: 감리 체크리스트 생성기에 `2026 상반기_회계심사감리 주요지적사례.pdf` 반영. 처음엔 사례집 끝 「※ 旣 공개목록」(과거 사례 번호표)의 FSS/xxxx-xx 줄마다 사례로 잘려 174건 과분할 → fss_single_case 규칙에 `end_pattern`(그 줄부터 버림, 목차의 "(참고) 旣공개목록···22" 줄은 제외) 추가해 11건(FSS/2612-01~11) 정상 분할. 구조화 11건 성공(발췌 검증 전부 일치, $0.40), map 재실행으로 분류 부여, samdong 체크리스트 재출력(지적사항 217건)
+**변경 파일**: workpaper_tools/audit_findings_checklist/(afc/segment.py, config/segment_rules.yaml)
+**미해결 이슈**: 217건 전부 미검토. samdong 외 회사(brantree·graphy·live_pure·경남제약) 체크리스트는 새 11건 미반영 — report 재실행 필요
+**다음 할 일**:
+1. 필요한 회사 `python main.py report --company <회사>` 재출력
+2. review-export로 신규 11건 검토
+3. blue sky 확인: task_list_daeilenc settings 수정, 현금 원장 누락 여부
+
+---
