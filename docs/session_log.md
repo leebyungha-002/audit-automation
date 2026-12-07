@@ -4182,3 +4182,15 @@ blue sky가 검토는 내일 이어서 하기로 함. 오늘 작업 종료.
 3. blue sky 확인: task_list_daeilenc settings 수정, 현금 원장 누락 여부
 
 ---
+
+## 2026-12-07 11:40
+
+**완료 작업**: ds-eco 신규 셋업 — 더존 Amaranth10 분개장 전처리(preprocess.py): 합계행 제거, 전표일자=승인일, 전표번호=승인일+승인번호(20260101-1), 차변/대변계정과목 → 계정과목코드+계정명 한 열(코드 5→(제), 8→(판)), 차변금액/대변금액→차변/대변, 합계·전표별 차대 검증. task_list는 daeilenc 복사(ClientName=ds-eco, 기준월 9→10, 26번 AI는 N). 전체 실행 성공(42시트)
+**변경 파일**: journal_analyzer/ds-eco/preprocess.py (task_list_ds-eco.xlsx는 미추적)
+**미해결 이슈**: task_list 파라미터가 daeilenc(건설업) 계정 그대로 — 용역공사·비계공사·건축공사·보통예금(ds-eco는 '제예금') 등 ds-eco에 없는 계정은 빈 시트. 감사조서 폴더의 mapping_list도 daeilenc 복사본. 원장이 없어 4번 TB_TO_GL_TEST 없음
+**다음 할 일**:
+1. ds-eco 계정(제예금, 폐기물처분 수입 등)에 맞게 task_list 파라미터 교체
+2. ds-eco mapping_list 작성
+3. 26번 AI 분석 필요 시 Y로 전환
+
+---
