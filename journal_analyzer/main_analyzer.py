@@ -121,6 +121,9 @@ COL_EMPLOYEE   = '사원명'
 # 상대계정/대체 매칭처럼 "같은 전표에 속한 거래" 판정이 필요한 로직은
 # 전표번호 대신 이 컬럼을 사용한다. 화면 표시용 전표번호(COL_JOURNAL_ID)는 그대로 둔다.
 COL_JOURNAL_KEY = '전표그룹키'
+# 4번 TB_TO_GL_TEST 전용 선택적 컬럼 — 회사별 preprocess.py가 세목 계정명 위에 원장 단위
+# 상위계정명을 채워두면(예: ds-eco) TB 대사만 이 이름으로 합산한다. 없으면 계정명 그대로.
+COL_TB_PARENT = '상위계정명'
 
 # 22번(은행조회서완전성) 전용 선택적 컬럼 — 회사별 preprocess.py가 채워두면(예: samdong의
 # 관리항목2) 거래처명 대신 이 컬럼에서 금융기관명을 추출한다. 없으면 거래처명 사용(기존 동작)
@@ -1239,6 +1242,17 @@ def _data_overview_one(df: pd.DataFrame, period: str) -> dict:
                 # 계정명 매칭: 엑셀 시트명 제약으로 원장의 'A/S매출'이 'A S매출'처럼
                 # 저장돼 분개장 계정명과 글자가 달라지는 경우가 있어, 정규화 키로 대사한다.
                 stats_j = stats[['계정명', '차변합계', '대변합계']].copy()
+                # 회사 preprocess가 '상위계정명' 열을 둔 경우(ds-eco: 분개장은 세목, 원장은
+                # 상위계정 단위 — 2026-12-07 blue sky 요청) TB 대사만 상위계정으로 합산한다.
+                # 다른 분석·'계정별' 시트는 세목 그대로. 열이 없는 회사는 종전과 동일.
+                if COL_TB_PARENT in df.columns:
+                    _pn = df[COL_TB_PARENT].fillna('').astype(str).str.strip()
+                    _pn = _pn.where(_pn != '', df[COL_ACCOUNT].astype(str))
+                    stats_j = (df.assign(_tb_acct=_pn)
+                               .groupby('_tb_acct')[[COL_DEBIT, COL_CREDIT]].sum()
+                               .reset_index()
+                               .rename(columns={'_tb_acct': '계정명', COL_DEBIT: '차변합계',
+                                                COL_CREDIT: '대변합계'}))
                 stats_j['_key'] = stats_j['계정명'].map(_acct_match_key)
                 ledger_open['_key'] = ledger_open['계정명'].map(_acct_match_key)
 
