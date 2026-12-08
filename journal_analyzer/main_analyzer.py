@@ -2120,7 +2120,10 @@ def analyze_top_accounts(df: pd.DataFrame, params_list: list) -> dict:
 # 처리 순서: 모집단(계정·기간·금액타입) → 개별유의금액 이상 전수(샘플크기와 별도)
 #           → 이상거래 우선 포함(샘플크기에 포함) → 나머지를 선택한 방법으로 추출.
 _SAMPLING_METHODS = ('MUS', '체계적', '무작위', '금액상위')
-_COST_SHEET_NAMES = {'판관': '판관비', '제조': '제조경비'}   # 15번 비용구분 통합 시트명
+# 15번 비용구분 통합 시트명. '매출'은 2026-12-08 blue sky 요청으로 추가 — 매출 계정을 '매출'
+# 시트 하나로 모음(모집단 필터 없이 배치 기준으로만 사용). 시트 순서는 이 dict 순서.
+_COST_SHEET_NAMES = {'매출': '매출', '판관': '판관비', '제조': '제조경비'}
+_COST_GROUP_ONLY = {'매출'}   # 원장 비용구분 컬럼으로 거르지 않고 시트 배치만 하는 값
 _SAMPLING_SEED = 42                 # 재실행 시 같은 샘플 (조서 재현성)
 _SAMPLING_DEFAULT_SIZE = 30
 _SAMPLING_ANOMALY_CAP = 0.20        # 이상거래 우선 포함은 샘플크기의 20%까지
@@ -2293,7 +2296,9 @@ def analyze_audit_sampling(df: pd.DataFrame, params_list: list) -> dict:
         elif cost_raw and not split_cost:
             cv = df[COST_COL].fillna('').astype(str).str.strip()
             picks = [v.strip() for v in re.split(r'[,/\n]', cost_raw) if v.strip()]
-            groups = [(v, cv == v) for v in picks]
+            # '매출'은 원장 비용구분 값(판관/제조)이 비어 있는 계정이므로 거르지 않고 배치만
+            groups = [(v, pd.Series(True, index=df.index) if v in _COST_GROUP_ONLY else cv == v)
+                      for v in picks]
         if split_cost:
             cv = df[COST_COL].fillna('').astype(str).str.strip()
             vals = [v for v in pd.unique(cv[acct_mask]) if v]
@@ -2473,7 +2478,7 @@ def analyze_audit_sampling(df: pd.DataFrame, params_list: list) -> dict:
                   f'(전수 {key_n}·이상 {anomaly_n}·{method} {len(idx)})', flush=True)
 
     if grouped:
-        # 통합 시트는 처음 나온 자리에 판관비 → 제조경비 → 그 외 순으로 배치
+        # 통합 시트는 처음 나온 자리에 매출 → 판관비 → 제조경비 → 그 외 순으로 배치
         order = {name: i for i, name in enumerate(_COST_SHEET_NAMES.values())}
         gnames = sorted(grouped, key=lambda n: (order.get(n, len(order)), n))
         first = next(i for i, k in enumerate(out) if k in grouped)
