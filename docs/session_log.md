@@ -4231,3 +4231,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. ds-eco mapping_list·task_list 22·24번 정리
 
 ---
+
+## 2026-12-08 14:40
+
+**완료 작업**: 15개 회사 task_list '15_감사샘플링'에 비용구분 열(없던 8개사는 O열에 헤더 추가)과 목록 선택(매출,판관,제조 — 목록 외 값도 입력 허용: samdong '판관,제조'·Y 때문) 추가, 시트 하단에 비용구분 안내 행 추가(samdong은 기존 안내 갱신)
+**변경 파일**: journal_analyzer/*/task_list_*.xlsx (원본 백업: journal_analyzer/_backup/task_list_20261208/, task_list는 사용자 미커밋 변경이 섞여 있어 커밋 안 함)
+**미해결 이슈**: blue sky가 ds-eco 비용구분 값 기재 후 15번 재실행 예정
+**다음 할 일**:
+1. ds-eco 15번 재실행 결과 확인
+2. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
+3. ds-eco mapping_list·task_list 22·24번 정리
+
+---
