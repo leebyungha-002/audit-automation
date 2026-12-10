@@ -4045,11 +4045,22 @@ def analyze_account_transaction_detail(df: pd.DataFrame, params_list: list) -> d
             suffix += 1
         all_results[sheet_name] = frame.reset_index(drop=True)
 
+    target_norms = {_normalize_account_for_match(a) for a, _, _ in targets}
     for acct_name, col_f, split in targets:
         mask = _account_match_flexible(df[COL_ACCOUNT], acct_name)
         sub = df[mask].copy()
 
         if sub.empty:
+            continue
+
+        # 유사매칭(양방향 부분문자열)이 같은 목록의 '다른 대상 계정'을 물어온 경우 제외 —
+        # daeil '장기미지급금'은 당기 거래가 없어 목록에 따로 있는 '미지급금'으로 대체됐었다
+        # (2026-12-10). 요청 계정과 정규화 이름이 다르고, 걸린 계정이 전부 다른 대상이면 버린다.
+        norm_req = _normalize_account_for_match(acct_name)
+        hit_norms = set(sub[COL_ACCOUNT].fillna('').astype(str).map(_normalize_account_for_match))
+        if norm_req not in hit_norms and hit_norms and hit_norms <= (target_norms - {norm_req}):
+            print(f'    [23] "{acct_name}" 해당 기간 거래 없음 — 다른 대상 계정'
+                  f'({sorted(sub[COL_ACCOUNT].astype(str).unique())})으로의 유사매칭 제외')
             continue
 
         # 차변/대변 필터

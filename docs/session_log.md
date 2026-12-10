@@ -4279,3 +4279,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
 
 ---
+
+## 2026-12-10 15:40
+
+**완료 작업**: daeil '장기미지급금' 문제 — (1) 23번: 당기 분개장에 장기미지급금 거래 0건이라 양방향 유사매칭이 '미지급금'을 물어와 미지급금 시트가 중복 생성됨 → 유사매칭 결과가 같은 23번 목록의 다른 대상 계정뿐이면 제외(main_analyzer analyze_account_transaction_detail, 타사는 이 조건 해당 시에만 영향). (2) 4번: '장 기 미 지 급 금'(837,656,143, 차이 0)으로 표시돼 못 찾던 것 — daeil/preprocess가 한 글자씩 띄운 계정명을 분개장·원장 시트명 모두 붙여 씀(장기미지급금·토지재평가차익·예수금 장기저축). TB 차이 1건(현금 -20) 유지
+**변경 파일**: journal_analyzer/main_analyzer.py, journal_analyzer/daeil/preprocess.py
+**미해결 이슈**: 23번 '노무비_임금(제)'는 유사매칭으로 '임금 (제)'에 걸림(의도대로인지 blue sky 확인 필요). 현금 -20원, 전기 대차불일치 전표 2개
+**다음 할 일**:
+1. daeil 전체 재실행 후 mapping_list 작성
+2. ds-eco 15번 재실행 결과 확인
+3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
+
+---

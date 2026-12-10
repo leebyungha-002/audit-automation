@@ -107,14 +107,28 @@ def _ledger_sources() -> list:
     return out
 
 
+# '장 기 미 지 급 금', '예 수 금 /장기저축', '토 지 재 평 가 차 익'처럼 한 글자씩 띄운
+# 계정명을 붙여 쓴다(2026-12-10). 한 글자 한글이 3개 이상 공백으로 이어진 구간만 대상 —
+# '임금 자원회수시설', '보통예금 하나' 같은 일반 띄어쓰기는 그대로.
+_SPACED_RE = re.compile(r'(?<![가-힣])(?:[가-힣] +){2,}[가-힣](?![가-힣])')
+
+
+def _unspace_name(s):
+    if not isinstance(s, str):
+        return s
+    return _SPACED_RE.sub(lambda m: m.group(0).replace(' ', ''), s)
+
+
 def _new_sheet_name(sn: str) -> str:
     m = _SHEET_RE.match(sn)
     if not m:
         return sn
-    prefix, name, code = m.group(1), m.group(2).rstrip(), m.group(3)
+    prefix, name, code = m.group(1), _unspace_name(m.group(2)).rstrip(), m.group(3)
+    name = re.sub(r' {2,}', ' ', name)
     suffix = next((s for head, s in _SUFFIX_BY_CODE if code.startswith(head) and len(code) == 5), None)
     if suffix is None or name.replace(' ', '').endswith(suffix):
-        return sn
+        new = f'{prefix}{name}({code})'
+        return new if len(new) <= 31 else sn
     new = f'{prefix}{name}{suffix}({code})'
     return new if len(new) <= 31 else f'{prefix}{name}{suffix}'[:31]
 
@@ -151,4 +165,11 @@ def preprocess(df: pd.DataFrame) -> pd.DataFrame:
     convert_ledgers()   # 4번 TB_TO_GL_TEST 등용 원장 시트명 (제)/(판) 부착
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
+    for col in ('계정과목', '계정명'):
+        if col in df.columns:
+            before = df[col]
+            df[col] = before.map(_unspace_name)
+            changed = sorted(before[before.ne(df[col]) & before.notna()].astype(str).unique())
+            if changed:
+                print(f'  [daeil/preprocess] 띄어쓴 계정명 붙임: {changed}')
     return _combine_date_jid(df)
