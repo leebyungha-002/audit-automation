@@ -5746,6 +5746,11 @@ def save_results(results: dict, output_dir: str, company_name: str,
             if not prefix:
                 continue
             orig = (sheet_final_suffix or {}).get(ws.title, ws.title)
+            # 계정명에 시트명 금지문자가 있으면(daeil '보통예금/농협보조금' 등) openpyxl이
+            # ValueError를 낸다 — 내부 키(_safe_sheet)와 같이 금지문자만 삭제(공백은 유지)
+            # (2026-12-10). 금지문자 없는 시트명은 그대로라 타사 결과 무영향.
+            orig = re.sub(r'[\\/*?:\[\]]', '', str(orig))
+            prefix = re.sub(r'[\\/*?:\[\]]', '', str(prefix))
             budget = 31 - len(orig) - 1  # '_' 구분자 1글자
             if budget <= 0:
                 continue  # 원래 시트명 자체가 이미 31자 근처 — 접두어 생략, 원본 유지
