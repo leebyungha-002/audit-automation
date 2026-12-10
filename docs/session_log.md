@@ -4255,3 +4255,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
 
 ---
+
+## 2026-12-10 14:50
+
+**완료 작업**: daeil 결과 저장 시 ws.title ValueError 수정 — 계정명 '/'(보통예금/농협보조금 등)가 최종 탭 이름(sheet_final_suffix)에 그대로 들어가던 문제, 금지문자만 삭제(공백 유지, 금지문자 없는 타사 시트명 불변). daeil 전체 재실행 성공(106시트), preprocess 전표번호 결합 반영 확인
+**변경 파일**: journal_analyzer/main_analyzer.py
+**미해결 이슈**: daeil 탭 이름에서 '/'가 빠짐(보통예금/하나 → 보통예금하나) — mapping_list 작성 시 이 이름 기준. 전기 분개장 대차불일치 전표 2개 원인 미확인
+**다음 할 일**:
+1. daeil 분석 결과 확인·mapping_list 작성
+2. ds-eco 15번 재실행 결과 확인
+3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
+
+---
