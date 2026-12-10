@@ -18,8 +18,11 @@ daeil 회사 전용 분개장 전처리 모듈 (2026-12-10 blue sky 요청).
 호출 시점: main_analyzer.py 의 load_data() 직후, 공통 전처리(_preprocess_df) 이전.
 """
 
+import os
+import re
 import sys
 
+import openpyxl
 import pandas as pd
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -79,8 +82,73 @@ def _combine_date_jid(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# =============================================================================
+# 계정별원장 시트명에 (제)/(판) 부착 (2026-12-10 blue sky 요청)
+#
+#  분개장은 '임금 (제)', '복리후생비 (판)'처럼 제조/판관 구분을 붙여 쓰는데, 원장 시트명은
+#  '139_임금(50400)'처럼 구분이 없어 4번 TB_TO_GL_TEST에서 계정이 서로 안 맞았다.
+#  계정코드 5xxxx → (제), 8xxxx → (판)을 붙인 '{원본명}_변환.xlsx'를 만든다
+#  (예: '139_임금(50400)' → '139_임금(제)(50400)'). 엔진은 변환본이 있으면 원본을 안 읽는다.
+#  원본·이 파일이 안 바뀌었으면 재생성하지 않는다. 원본 파일은 수정하지 않는다.
+# =============================================================================
+_DIR = os.path.dirname(os.path.abspath(__file__))
+_LEDGER_DIRS = [os.path.join(_DIR, 'data', 'current'), os.path.join(_DIR, 'data', 'previous')]
+_SHEET_RE = re.compile(r'^(\d+_)(.*?)\((\d+)\)\s*$')
+_SUFFIX_BY_CODE = (('5', '(제)'), ('8', '(판)'))
+
+
+def _ledger_sources() -> list:
+    out = []
+    for d in _LEDGER_DIRS:
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in sorted(os.listdir(d))
+                    if f.endswith('.xlsx') and '계정별원장' in f
+                    and not f.startswith('~$') and not f.endswith('_변환.xlsx')]
+    return out
+
+
+def _new_sheet_name(sn: str) -> str:
+    m = _SHEET_RE.match(sn)
+    if not m:
+        return sn
+    prefix, name, code = m.group(1), m.group(2).rstrip(), m.group(3)
+    suffix = next((s for head, s in _SUFFIX_BY_CODE if code.startswith(head) and len(code) == 5), None)
+    if suffix is None or name.replace(' ', '').endswith(suffix):
+        return sn
+    new = f'{prefix}{name}{suffix}({code})'
+    return new if len(new) <= 31 else f'{prefix}{name}{suffix}'[:31]
+
+
+def _convert_ledger(src: str) -> None:
+    out_path = src[:-5] + '_변환.xlsx'
+    if os.path.isfile(out_path) and os.path.getmtime(out_path) >= max(os.path.getmtime(src),
+                                                                     os.path.getmtime(__file__)):
+        return
+    wb = openpyxl.load_workbook(src)
+    renamed = []
+    for ws in wb.worksheets:
+        new = _new_sheet_name(ws.title)
+        if new != ws.title:
+            renamed.append((ws.title, new))
+            ws.title = new
+    wb.save(out_path)
+    wb.close()
+    print(f'  [daeil/preprocess] 계정별원장 변환: {os.path.basename(src)} → '
+          f'{os.path.basename(out_path)} ((제)/(판) 부착 {len(renamed)}개 시트, '
+          f'예 {renamed[:2]})')
+
+
+def convert_ledgers() -> None:
+    for src in _ledger_sources():
+        try:
+            _convert_ledger(src)
+        except Exception as e:  # 원장 변환 실패가 분개장 분석 전체를 막지 않게
+            print(f'  [daeil/preprocess] 계정별원장 변환 실패: {os.path.basename(src)} — {e}')
+
+
 def preprocess(df: pd.DataFrame) -> pd.DataFrame:
     """main_analyzer.py 가 동적으로 호출하는 진입점."""
+    convert_ledgers()   # 4번 TB_TO_GL_TEST 등용 원장 시트명 (제)/(판) 부착
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
     return _combine_date_jid(df)

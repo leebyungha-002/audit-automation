@@ -4267,3 +4267,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
 
 ---
+
+## 2026-12-10 15:10
+
+**완료 작업**: daeil 4번 TB_TO_GL_TEST 계정명 불일치 해결 — daeil/preprocess.py가 계정별원장(당기·전기)을 '{원본}_변환.xlsx'로 복사하며 코드 5xxxx 시트에 (제), 8xxxx 시트에 (판) 부착(예 139_임금(50400)→139_임금(제)(50400)). 엔진 무수정(변환본 우선 규칙 사용). 차이 계정 88→1(현금 -20: 원장에 현금 시트 없음, 별개)
+**변경 파일**: journal_analyzer/daeil/preprocess.py (data/·results/는 미추적이라 커밋 안 함)
+**미해결 이슈**: 현금 -20원 원인 확인(원장에 현금 계정 시트 없음). 전기 분개장 대차불일치 전표 2개
+**다음 할 일**:
+1. daeil 전체 재실행 후 mapping_list 작성
+2. ds-eco 15번 재실행 결과 확인
+3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
+
+---
