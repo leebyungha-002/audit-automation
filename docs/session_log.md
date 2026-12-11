@@ -4291,3 +4291,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. sejoong: 빈 행 정리 후 주입기 피벗캐시 1회 + calculatedItem formula 허용 패치 검토
 
 ---
+
+## 2026-12-11 11:30
+
+**완료 작업**: (1) daeil 25번 매출원가 0원 원인 — task_list 매출원가 7행(임금(제)~매립비(제)) 구분이 '대변'으로 입력된 것(코드 정상, task_list 미수정). (2) interest_analyzer/dae_il/build_input.py 신규 — daeil 당기 계정별원장에서 차입금 시트 29개(293xx·단기/관계사차입·유동성장기부채)+이자만 있는 대출 12개 시트 생성, 이자비용은 대출번호/번호 뗀 거래처명으로 배정(합계 1,724,976,495 일치), 이자율설정 '이자율' 입력값 보존·'설정' 매번 갱신. 기존 input은 input/backup_20261211/에 백업, 옛 34142 행 삭제
+**변경 파일**: account_analyzer/interest_analyzer/dae_il/build_input.py (input xlsx 재생성)
+**미해결 이슈**: 이자율 미입력(29320 3.62%만 있음) → 기대이자 94M vs 장부 1,725M. 이자 0인 원장 시트 11개 ↔ 이자만 있는 대출 12개가 같은 대출 다른 이름일 가능성(SK하이닉스동반성장↔동반성장자금-03320/03352, 34142→11242 만기연장 등) blue sky 확인 필요. 분개장 기말일 2026-12-18(25번은 10월 기준). task_list 25번 7행 차변 수정 여부 미답
+**다음 할 일**:
+1. dae_il 이자율설정 연이자율·이자만 대출 기초잔액 입력 후 interest_expense_analysis.py dae_il 재실행
+2. daeil task_list 25번 매출원가 7행 차변으로 수정 후 재실행
+3. daeil mapping_list 작성
+
+---
