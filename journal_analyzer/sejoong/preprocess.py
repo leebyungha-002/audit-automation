@@ -28,13 +28,75 @@ main_analyzer._preprocess_df() 가 이 함수 실행 이후 호출되며, 이미
 건드리지 않고 이 값을 그대로 존중한다.
 """
 
+import os
+
+import openpyxl
 import pandas as pd
 
 # main_analyzer.COL_JOURNAL_KEY 와 동일한 값 (순환 임포트 방지를 위해 문자열 직접 사용)
 JOURNAL_KEY_COL = '전표그룹키'
 
 
+# =============================================================================
+# 계정별원장 계정명 통일 (2026-12-14 blue sky 요청)
+#
+#  같은 계정코드인데 원장만 예산(세부) 이름을 계정명으로 써서 4번 TB_TO_GL_TEST에 차이가 났다.
+#    53116-01-08: 분개장 '감가상각비'             / 원장 '사용권자산'
+#    53112-03-02: 분개장 '여비교통비(시내교통비)' / 원장 '개인차량 유류대'
+#  원장 이름을 분개장에 맞춘 '{원본명}_변환.xlsx'를 만든다(엔진은 변환본이 있으면 원본을 안
+#  읽는다). 반대로 분개장을 원장에 맞추면 감가상각비가 자산 '사용권자산'(12340-01-00)과
+#  섞이므로 하지 않는다. 자산 계정은 코드가 달라 바뀌지 않는다. 원본은 수정하지 않는다.
+# =============================================================================
+_LEDGER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'current')
+# (계정과목 코드, 원장 계정과목명) → 분개장 계정명
+_LEDGER_RENAME = {
+    ('5311601', '사용권자산'): '감가상각비',
+    ('5311203', '개인차량 유류대'): '여비교통비(시내교통비)',
+}
+
+
+def _convert_ledger(src: str) -> None:
+    out_path = src[:-5] + '_변환.xlsx'
+    if os.path.isfile(out_path) and os.path.getmtime(out_path) >= max(
+            os.path.getmtime(src), os.path.getmtime(__file__)):
+        return
+    wb = openpyxl.load_workbook(src, read_only=True)
+    out = openpyxl.Workbook(write_only=True)
+    counts = {}
+    for ws in wb.worksheets:
+        ows = out.create_sheet(ws.title)
+        for row in ws.iter_rows(values_only=True):
+            row = list(row)
+            if len(row) > 1:
+                key = (str(row[0]).strip(), str(row[1]).strip())
+                if key in _LEDGER_RENAME:
+                    row[1] = _LEDGER_RENAME[key]
+                    counts[key] = counts.get(key, 0) + 1
+            ows.append(row)
+    wb.close()
+    # 저장 도중 중단돼도 깨진 변환본이 남지 않도록 임시 파일에 쓴 뒤 교체
+    tmp_path = out_path + '.tmp'
+    out.save(tmp_path)
+    os.replace(tmp_path, out_path)
+    print(f'  [sejoong/preprocess] 계정별원장 계정명 통일: {os.path.basename(out_path)} '
+          f'{ {f"{c} {n}": v for (c, n), v in counts.items()} }')
+
+
+def convert_ledgers() -> None:
+    """이름을 바꿀 계정(5xxxx)이 들어 있는 '비용' 원장만 변환한다(자산·부채 원장은 원본 사용)."""
+    if not os.path.isdir(_LEDGER_DIR):
+        return
+    for f in sorted(os.listdir(_LEDGER_DIR)):
+        if ('계정별원장' in f and '비용' in f and f.endswith('.xlsx')
+                and not f.startswith('~$') and not f.endswith('_변환.xlsx')):
+            try:
+                _convert_ledger(os.path.join(_LEDGER_DIR, f))
+            except Exception as e:  # 원장 변환 실패가 분개장 분석 전체를 막지 않게
+                print(f'  [sejoong/preprocess] 계정별원장 변환 실패: {f} — {e}')
+
+
 def preprocess(df: pd.DataFrame) -> pd.DataFrame:
+    convert_ledgers()   # 4번 TB_TO_GL_TEST용 원장 계정명 통일
     df = df.copy()
 
     if '항번호' not in df.columns or '전표일자' not in df.columns:
