@@ -135,6 +135,10 @@ FI_SOURCE_COL = '금융기관명_원본'
 # 다른 메뉴(4번 TB 대사 등)는 원장과 맞춰야 하므로 이 행을 그대로 쓴다. 컬럼이 없으면 기존 동작.
 COL_OPENING_TRANSFER = '기초이관'
 
+# 20번 task_list 선택 열 — 분개장 계정명과 전기명세 계정명이 다를 때 전기명세 쪽 이름을 적는다.
+# 채우면 기초잔액을 이 이름으로 정확히 찾는다(부분일치 시트로 넘어가지 않음). 비우면 기존 동작.
+COL_PREV_ACCT_NAME = '전기명세_계정명'
+
 # 분석 상수
 BENFORD_MIN_ROWS        = 5
 BENFORD_PROBS           = {1:0.301,2:0.176,3:0.125,4:0.097,5:0.079,6:0.067,7:0.058,8:0.051,9:0.046}
@@ -3462,6 +3466,28 @@ def _find_prev_account_balances(prev_xl, acct_name: str):
     return merged
 
 
+def _find_prev_balances_by_name(prev_xl, prev_name: str):
+    """task_list '전기명세_계정명'으로 지정된 이름 전용 조회 — 이름 일부만 겹치는 시트로 넘어가지
+    않는다. 시트명이 정확히(공백·괄호 무시) 같으면 그 시트, 아니면 '계정명' 열 값이 정확히 같은
+    행이 있는 첫 시트. 못 찾으면 빈 딕셔너리(=기초 0, 로그 '전기 명세 없음').
+    (2026-12-15 sejoong: 분개장 '미수대매금(국제항공권ADM)' / 명세 '미수대매금(국제항공권판매 ADM)'
+    / 시트명 '미수금(국제항공권판매ADM)' — 기존 조회는 '미수대매금' 요약시트 합계를 가져왔음)"""
+    if prev_xl is None or not prev_name:
+        return {}
+    norm = re.sub(r'[\s()（）]', '', prev_name)
+    for s in prev_xl.sheet_names:
+        if re.sub(r'[\s()（）]', '', s) == norm:
+            b = _load_prev_balances(prev_xl, s, prev_name, sheet_confirmed=True)
+            if b:
+                return b
+    for s in prev_xl.sheet_names:
+        b = _load_prev_balances(prev_xl, s, prev_name, require_acct_col=True)
+        if b:
+            print(f'        └ 전기명세 시트 "{s}"에서 찾음')
+            return b
+    return {}
+
+
 def _prev_balance_total(prev_xl, acct_name: str):
     """전기명세에서 계정명 전체 합산 잔액. 못 찾으면 None (표시 안 함)."""
     if prev_xl is None:
@@ -3651,7 +3677,7 @@ def analyze_balance_movement(df: pd.DataFrame, params_list: list) -> dict:
         acct = _nv(p.get('계정명', p.get('계정과목', '')))
         gubun = _nv(p.get('구분', ''))
         if acct and gubun in ('차변', '대변', '자산', '부채'):
-            targets.append((acct, gubun))
+            targets.append((acct, gubun, _nv(p.get(COL_PREV_ACCT_NAME, ''))))
 
     if not targets:
         task_path = os.path.join(
@@ -3664,12 +3690,16 @@ def analyze_balance_movement(df: pd.DataFrame, params_list: list) -> dict:
                     for i, row in tdf.iterrows():
                         vals = [str(v).strip() for v in row if pd.notna(v)]
                         if '구분' in vals:
+                            hdr = [str(v).strip() if pd.notna(v) else '' for v in row]
+                            pc = hdr.index(COL_PREV_ACCT_NAME) if COL_PREV_ACCT_NAME in hdr else None
                             for j in range(i + 1, len(tdf)):
                                 drow = tdf.iloc[j]
                                 a = str(drow.iloc[0]).strip() if pd.notna(drow.iloc[0]) else ''
                                 g = str(drow.iloc[1]).strip() if len(drow) > 1 and pd.notna(drow.iloc[1]) else ''
+                                pn = (str(drow.iloc[pc]).strip()
+                                      if pc is not None and len(drow) > pc and pd.notna(drow.iloc[pc]) else '')
                                 if a and a not in ('nan', '') and g in ('차변', '대변', '자산', '부채'):
-                                    targets.append((a, g))
+                                    targets.append((a, g, pn))
                             break
                     break
 
@@ -3685,10 +3715,14 @@ def analyze_balance_movement(df: pd.DataFrame, params_list: list) -> dict:
     # ── 계정별 분석 실행 ──
     all_results = {}
 
-    for acct_name, gubun in targets:
+    for acct_name, gubun, prev_name in targets:
         is_asset = gubun in ('차변', '자산')
 
-        prev_balances = _find_prev_account_balances(prev_xl, acct_name)
+        if prev_name:
+            prev_balances = _find_prev_balances_by_name(prev_xl, prev_name)
+            print(f'      {acct_name}: 전기명세 계정명 "{prev_name}"로 기초잔액 조회')
+        else:
+            prev_balances = _find_prev_account_balances(prev_xl, acct_name)
         if prev_balances:
             print(f'      {acct_name}: 전기 {len(prev_balances)}건')
         else:
