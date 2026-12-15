@@ -3772,6 +3772,12 @@ def analyze_balance_movement(df: pd.DataFrame, params_list: list) -> dict:
 
         acct_map_j2p = {k[1]: v for k, v in vendor_mapping.items() if k[0] == acct_name}
         acct_map_p2j = {v: k[1] for k, v in vendor_mapping.items() if k[0] == acct_name}
+        # 매핑된 전기 잔액은 분개장 거래처명 한 줄로 옮긴다 — 옮기지 않으면 분개장명 행(매핑으로
+        # 잔액 조회)과 명세명 행(그대로 남음)에 같은 기초잔액이 두 번 나왔다(2026-12-15 sejoong
+        # '㈜알엠테크'↔'(주)알엠테크' 매핑 시 발견, 매핑 파일은 sejoong에만 있음).
+        for j_v, p_v in acct_map_j2p.items():
+            if j_v in journal_vendors and j_v not in prev_balances and p_v in prev_balances:
+                prev_balances[j_v] = prev_balances.pop(p_v)
 
         all_vendors = set(prev_balances.keys()) | set(journal_vendors.keys())
         rows = []
