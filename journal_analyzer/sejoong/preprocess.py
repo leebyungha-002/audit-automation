@@ -99,6 +99,18 @@ def preprocess(df: pd.DataFrame) -> pd.DataFrame:
     convert_ledgers()   # 4번 TB_TO_GL_TEST용 원장 계정명 통일
     df = df.copy()
 
+    # 2026-12-15 재수령본부터 전표번호가 13자리 원번호('2026010100001 ', 끝 공백 포함)로 정상 export됨.
+    # 원번호 기준 32,063개 전표 전부 대차평형 — 항번호 재구성은 다음 전표가 1이 아닌 항번호로
+    # 시작하는 14곳에서 두 전표를 합쳐버리므로, 번호가 정상이면 원번호를 쓴다(엔진이 일자+번호로 키 생성).
+    if '전표번호' in df.columns:
+        jid = df['전표번호'].astype('string').str.strip()
+        df['전표번호'] = jid
+        damaged = jid.str.contains('E+', regex=False, na=False).mean() > 0.01
+        if not damaged and jid.notna().mean() > 0.99:
+            print(f'  [sejoong/preprocess] 전표번호 정상(고유 {jid.nunique():,}개) → 원번호로 전표 구분')
+            return df
+
+    # ── 이하: 전표번호가 과학적 표기법으로 손상된 파일(2026-08~12-15 이전 수령본) 대응 ──
     if '항번호' not in df.columns or '전표일자' not in df.columns:
         print('  [sejoong/preprocess] 항번호 또는 전표일자 컬럼 없음 → 전표그룹키 재구성 건너뜀')
         return df
