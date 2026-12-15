@@ -581,6 +581,11 @@ def load_data(company_dir: str) -> pd.DataFrame:
             if '계정별원장' in f:
                 print(f'   ℹ️ 계정별원장 파일은 분개장 로드에서 제외 (4번 메뉴 잔액표 전용): {f}')
                 continue
+            if '매핑' in f:
+                # 20번 거래처 매핑 파일(analyze_balance_movement가 따로 읽음) — 분개장에
+                # 섞이면 금액 없는 행이 전기 행수에 들어갔다(sejoong 1,299행, 2026-12-15)
+                print(f'   ℹ️ 거래처 매핑 파일은 분개장 로드에서 제외 (20번 메뉴 전용): {f}')
+                continue
             if '명세' in f or '거래처별' in f:
                 # 전기 계정별_거래처별_명세 파일(_find_prev_detail_file이 20번 등에서
                 # 별도로 읽음)이 여기 걸리면 첫 시트만 분개장에 섞여 들어가 컬럼이
