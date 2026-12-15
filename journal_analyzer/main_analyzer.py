@@ -129,6 +129,12 @@ COL_TB_PARENT = '상위계정명'
 # 관리항목2) 거래처명 대신 이 컬럼에서 금융기관명을 추출한다. 없으면 거래처명 사용(기존 동작)
 FI_SOURCE_COL = '금융기관명_원본'
 
+# 20번(잔액증감)·28번 거래액 전용 선택적 컬럼 — 회사별 preprocess.py가 True로 표시한 행은
+# 전기명세 기초잔액을 당기 분개장으로 다시 들여온 '기초 이관' 전표라 당기 증감에서 뺀다
+# (sejoong: 1/1 「정보기술 26년 기초가액 이관_*」 — 빼지 않으면 기초+증가로 이중계상, 2026-12-15).
+# 다른 메뉴(4번 TB 대사 등)는 원장과 맞춰야 하므로 이 행을 그대로 쓴다. 컬럼이 없으면 기존 동작.
+COL_OPENING_TRANSFER = '기초이관'
+
 # 분석 상수
 BENFORD_MIN_ROWS        = 5
 BENFORD_PROBS           = {1:0.301,2:0.176,3:0.125,4:0.097,5:0.079,6:0.067,7:0.058,8:0.051,9:0.046}
@@ -3695,6 +3701,8 @@ def analyze_balance_movement(df: pd.DataFrame, params_list: list) -> dict:
         # 정확 일치가 있으면 이 단계는 아무것도 바꾸지 않는다.
         if '이자' not in acct_name and not _account_match_exact(df[COL_ACCOUNT], acct_name).any():
             mask = mask & ~df[COL_ACCOUNT].astype(str).str.contains('이자', na=False)
+        if COL_OPENING_TRANSFER in df.columns:
+            mask = mask & ~df[COL_OPENING_TRANSFER].fillna(False).astype(bool)
         current = df[mask].copy()
 
         journal_vendors = {}
@@ -4361,6 +4369,8 @@ def _conf_period_credit(df: pd.DataFrame, acct: str) -> dict:
     mask = _account_match_flexible(df[COL_ACCOUNT], acct)
     if '이자' not in acct and not _account_match_exact(df[COL_ACCOUNT], acct).any():
         mask = mask & ~df[COL_ACCOUNT].astype(str).str.contains('이자', na=False)
+    if COL_OPENING_TRANSFER in df.columns:
+        mask = mask & ~df[COL_OPENING_TRANSFER].fillna(False).astype(bool)
     sub = df[mask]
     amt = pd.to_numeric(sub[COL_CREDIT], errors='coerce').fillna(0)
     vend = sub[COL_CLIENT].fillna('').astype(str).str.strip()
