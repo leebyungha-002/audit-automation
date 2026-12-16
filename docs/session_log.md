@@ -4363,3 +4363,19 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. daeil task_list 25번 매출원가 7행 차변 수정, mapping_list 작성
 
 ---
+
+## 2026-12-16 11:11
+
+**완료 작업**: 미니PC(C:\Users\b\audit-automation) git pull 충돌 해소 — severance 결과 xlsx·sejoong task_list를 stash("minipc 로컬변경 백업")로 보관, 미추적 daeil/preprocess.py를 preprocess_minipc_backup.py로 이름 변경 후 pull 성공(909eeb5→7276ef1). graphy·live_pure preprocess.py는 diff가 비어 있어 LF/CRLF 차이만 있는 것으로 확인. 사용자 결정: 미니PC 엑셀 변경은 가져오지 않음(메인PC 기준)
+**변경 파일**: 없음(메인PC 코드 변경 없음, docs/session_log.md만)
+**미해결 이슈**: 미니PC 정리 보류(사용자가 나중에 진행) — 실행할 명령:
+  - `git checkout -- journal_analyzer/graphy journal_analyzer/kyungnam journal_analyzer/live_pure` (엑셀·preprocess 되돌림, kyungnam mapping_list_25년 삭제 취소)
+  - `git stash drop`, `Remove-Item journal_analyzer\daeil\preprocess_minipc_backup.py`
+  - `git restore --staged git_pull.bat launcher.bat` (미니PC 전용 bat, 커밋 대기에서만 빼냄)
+  - 옛 폴더 account_analyzer\actuarial_analyzer·severance_analyzer 잔존 여부 확인
+**다음 할 일**:
+1. 미니PC 정리(위 명령)
+2. sejoong task_list 기준월 확정 후 전체 재실행
+3. dae_il 이자율설정 입력 후 재실행, daeil task_list 25번 매출원가 7행 차변 수정·mapping_list 작성
+
+---
