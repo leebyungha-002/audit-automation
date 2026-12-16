@@ -4391,3 +4391,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. dae_il 이자율설정 입력 후 재실행, daeil task_list 25번 매출원가 7행 차변 수정·mapping_list 작성
 
 ---
+
+## 2026-12-16 17:00
+
+**완료 작업**: sejoong task_list 03번 벤포드 매출액(국제항공취급수수료) 중복행 제거(3421f37). sejoong mapping_list 작성 전 분석결과 시트명 점검 — 170개 시트 모두 resolve_sheet 정확일치로 자기 시트 찾음(중복 0, 31자 잘림 29개). 14번 Top_N은 금액순위가 아니라 task_list 행 순서라 재실행해도 불변 → 그대로 두기로 결정(8개사 mapping_list가 Top_N 이름 사용). 시트명 목록 파일 생성
+**변경 파일**: journal_analyzer/sejoong/task_list_sejoong.xlsx, sejoong/results/시트명목록_sejoong.xlsx(미추적)
+**미해결 이슈**: sejoong_mapping_list_26년.xlsx는 아직 graphy 내용 복사본(파일명 분석결과_graphy·당기_graphy_조서_26년) — sejoong 기준으로 작성 필요. 분석결과에 21_총계정원장 시트 없음(21번 실행여부 확인). 줄여 쓰면 오매칭되는 이름: 02_…_매출액기타, 04_데이터 개요_계정별, 17_거래처 분석_분석01~03
+**다음 할 일**:
+1. sejoong mapping_list 작성(시트명목록_sejoong.xlsx 참고) → data_injector 실행
+2. sejoong 재실행 후 25번 매출 합계 38,490,448,447 확인
+3. 미니PC 정리(12-16 11:11 항목 명령)
+
+---
