@@ -18,16 +18,19 @@ def h01(ctx):
     return reason(amt >= ctx.min_amount, '영업외손익 ' + amt.map('{:,.0f}'.format) + '원')
 
 
-@scenario(id='H02', pack='H', name='잡손익과 채권·채무 상계', old_id='R13-02',
-          cond='잡이익·잡손실 라인과 채권·채무(매출채권, 매입채무, 미수금·수익, 미지급금·비용) 라인이 함께 있는 전표',
+@scenario(id='H02', pack='H', name='잡손익과 채권·채무 상계', old_id='R13-02', params=['misc_pl_min'],
+          cond='잡이익·잡손실 라인 금액이 {misc_pl_min} 이상이고 채권·채무(매출채권, 매입채무, 미수금·수익, 미지급금·비용) '
+               '라인이 함께 있는 전표(단수차이 등 소액 정리 제외)',
           follow_up='미대사 차이 은폐 여부 검토. 거래처별 잔액 대사')
 def h02(ctx):
     misc = ctx.lines['acct_name'].str.contains(r'잡이익|잡손실|잡수익|잡손', regex=True, na=False)
     if not misc.any():
         raise NoAccount('분개장에 잡이익·잡손실 계정 없음')
     rel = ['매출채권', '매입채무', '미수금·수익', '미지급금·비용']
-    m = any_line(ctx, misc) & any_line(ctx, group_lines(ctx, rel))
-    return reason(m, '잡손익 + ' + ', '.join(rel))
+    big = misc & (ctx.lines['amount'] >= ctx.p('misc_pl_min'))
+    amt = ctx.lines['amount'].where(big, 0).groupby(ctx.lines['voucher_key']).sum().reindex(ctx.vouchers.index, fill_value=0)
+    m = any_line(ctx, big) & any_line(ctx, group_lines(ctx, rel))
+    return reason(m, '잡손익 ' + amt.map('{:,.0f}'.format) + '원 + 채권·채무')
 
 
 @scenario(id='H03', pack='H', name='보조금 수령', tier=EXTRA, old_id='R13-04', params=['subsidy_words'],

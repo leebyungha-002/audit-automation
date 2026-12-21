@@ -4485,3 +4485,14 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. config/holidays.xlsx(설·추석·대체공휴일) 작성
 
 ---
+
+## 2026-12-21 20:10
+
+**완료 작업**: JET 건수 많던 3개 시나리오 조건 강화(ds-eco 기준). B11 267→12(매출·매입 작은 쪽/큰 쪽 ≥20%, 거래처별 매출·매입 각 상위 3건만), H02 99→0(잡손익 라인 100만원 이상만 — 단수차이·자동이체 할인 제외), A13 94→20(지출 전표만, 같은 거래처 한도 직하 2건 이상). 새 파라미터 two_way_ratio·two_way_top·misc_pl_min·below_limit_repeat(params.yaml, 근거 포함). 전체 추출 전표 979→593. 테스트 58개 통과
+**변경 파일**: jet_app/jet/params.yaml, scenarios/pack_a.py·pack_b.py·pack_h.py, tests/test_scenarios_stage3.py, tests/make_synthetic.py
+**미해결 이슈**: 없음
+**다음 할 일**:
+1. blue sky 화면 실사용 후 피드백 반영
+2. config/holidays.xlsx(설·추석·대체공휴일) 작성
+
+---

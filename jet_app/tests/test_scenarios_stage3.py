@@ -82,9 +82,11 @@ def test_a10_holiday():
 
 
 def test_a13_just_below_limit():
-    vs = [T('2026-03-02', 'V1', WELF, CASH, 9_000_000), T('2026-03-02', 'V2', WELF, CASH, 8_999_999),
-          T('2026-03-02', 'V3', WELF, CASH, 10_000_000)]
-    assert run('A13', *vs) == (HIT, {'V1'})
+    vs = [T('2026-03-02', 'V1', WELF, CASH, 9_000_000, vendor='X'), T('2026-03-09', 'V2', WELF, CASH, 9_900_000, vendor='X'),
+          T('2026-03-02', 'S1', WELF, CASH, 9_500_000, vendor='Y'),                       # 1회뿐 → 제외
+          T('2026-03-02', 'B1', WELF, CASH, 8_999_999, vendor='Z'), T('2026-03-03', 'B2', WELF, CASH, 10_000_000, vendor='Z'),
+          T('2026-03-04', 'R1', CASH, AR, 9_500_000, vendor='W'), T('2026-03-05', 'R2', CASH, AR, 9_500_000, vendor='W')]  # 수금
+    assert run('A13', *vs) == (HIT, {'V1', 'V2'})
 
 
 def test_a14_duplicate():
@@ -137,9 +139,10 @@ def test_b10_monthly_spike():
 
 
 def test_b11_customer_is_supplier():
-    vs = [T('2026-03-02', 'S1', AR, SALES, L, vendor='X'), T('2026-03-03', 'P1', INV, AP, L, vendor='X'),
-          T('2026-03-02', 'S2', AR, SALES, L, vendor='Y')]
-    assert run('B11', *vs) == (HIT, {'S1', 'P1'})
+    vs = [T('2026-03-0%d' % i, f'S{i}', AR, SALES, L * i, vendor='X') for i in range(1, 6)]     # X 매출 5건
+    vs += [T('2026-04-02', 'P1', INV, AP, L * 3, vendor='X')]                                 # X 매입(20% 이상)
+    vs += [T('2026-03-02', 'Y1', AR, SALES, L * 20, vendor='Y'), T('2026-03-03', 'Y2', INV, AP, L, vendor='Y')]  # 5% → 제외
+    assert run('B11', *vs) == (HIT, {'S5', 'S4', 'S3', 'P1'})                                # 매출 상위 3건만
 
 
 # ── 팩 C ──
@@ -279,7 +282,8 @@ def test_h01_nonoperating():
 
 
 def test_h02_misc_offset():
-    vs = [T('2026-03-02', 'V1', '[98000]잡손실', AR, 1000), T('2026-03-02', 'V2', '[98000]잡손실', CASH, 1000)]
+    vs = [T('2026-03-02', 'V1', '[98000]잡손실', AR, 1_000_000), T('2026-03-02', 'V2', '[98000]잡손실', CASH, 1_000_000),
+          T('2026-03-03', 'V4', '[98000]잡손실', AR, 999_999)]                                   # 소액 정리 제외
     assert run('H02', *vs) == (HIT, {'V1'})
     assert run('H02', T('2026-03-02', 'V3', WELF, CASH, 1000))[0] == '해당계정 없음'
 

@@ -111,21 +111,31 @@ def b10(ctx):
 
 
 @scenario(id='B11', pack='B', name='매출처·매입처 동일', tier=EXTRA, old_id='R02-09', groups=SALES,
-          params=['min_amount_ratio'],
-          cond='같은 거래처에 매출 전표와 매입 전표(대변 매입채무, 또는 대변 미지급금·비용이면서 차변 재고·원가)가 모두 있고 '
-               '각각 합계가 추출 하한 이상인 거래처의 전표',
+          params=['min_amount_ratio', 'two_way_ratio', 'two_way_top'],
+          cond='같은 거래처에 매출 전표와 매입 전표(대변 매입채무, 또는 대변 미지급금·비용이면서 차변 재고·원가)가 모두 있고, '
+               '각각 합계가 추출 하한 이상이며 작은 쪽이 큰 쪽의 {two_way_ratio} 이상인 거래처의 '
+               '매출·매입 각각 금액 상위 {two_way_top}건',
           follow_up='순환거래와 본인·대리인 판단 검토. 물류 증빙 확인')
 def b11(ctx):
     sales = _sales_vouchers(ctx)
-    buy = has_group(ctx, 'credit', ['매입채무']) | (has_group(ctx, 'credit', ['미지급금·비용'])
-                                                    & has_group(ctx, 'debit', ['재고자산', '매출원가·제조원가']))
+    buy = (has_group(ctx, 'credit', ['매입채무']) | (has_group(ctx, 'credit', ['미지급금·비용'])
+                                                     & has_group(ctx, 'debit', ['재고자산', '매출원가·제조원가']))) & ~sales
     a, vend = ctx.vouchers['amount'], ctx.vendor
     s_tot = a[sales & (vend != '')].groupby(vend).sum()
-    b_tot = a[buy & ~sales & (vend != '')].groupby(vend).sum()
-    both = set(s_tot[s_tot >= ctx.min_amount].index) & set(b_tot[b_tot >= ctx.min_amount].index)
-    m = vend.isin(both) & (sales | buy)
-    return reason(m, '매출·매입 동시 거래처: ' + vend + ' (매출 ' + vend.map(s_tot).fillna(0).map('{:,.0f}'.format)
-                  + ' / 매입 ' + vend.map(b_tot).fillna(0).map('{:,.0f}'.format) + ')')
+    b_tot = a[buy & (vend != '')].groupby(vend).sum()
+    tot = pd.concat([s_tot.rename('s'), b_tot.rename('b')], axis=1).dropna()
+    tot = tot[(tot.min(axis=1) >= ctx.min_amount) & (tot.min(axis=1) >= ctx.p('two_way_ratio') * tot.max(axis=1))]
+    if tot.empty:
+        return pd.Series(dtype=object)
+    top = ctx.p('two_way_top')
+    pick = []
+    for side, mask in (('매출', sales), ('매입', buy)):
+        x = pd.DataFrame({'vendor': vend[mask], 'amount': a[mask]})
+        x = x[x['vendor'].isin(tot.index)].sort_values('amount', ascending=False).groupby('vendor').head(top)
+        pick.append(x.assign(side=side))
+    x = pd.concat(pick)
+    return (x['side'] + ' 상위 — 매출·매입 동시 거래처 ' + x['vendor'] + ' (매출 ' + x['vendor'].map(tot['s']).map('{:,.0f}'.format)
+            + ' / 매입 ' + x['vendor'].map(tot['b']).map('{:,.0f}'.format) + ')')
 
 
 @scenario(id='B12', pack='B', name='채권·채무 상계', tier=EXTRA, old_id='R03-04', groups=AR,

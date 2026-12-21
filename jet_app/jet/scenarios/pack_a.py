@@ -4,7 +4,7 @@ import re
 
 import pandas as pd
 
-from jet.scenarios.base import (EXTRA, amount_at_least, has_pl, holiday, near_period_end, reason, scenario, text_has,
+from jet.scenarios.base import (EXTRA, amount_at_least, has_group, has_pl, holiday, near_period_end, reason, scenario, text_has,
                                 windows, won)
 
 
@@ -141,13 +141,22 @@ def a10(ctx):
     return reason((hol | night) & amount_at_least(ctx, ctx.min_amount), why)
 
 
-@scenario(id='A13', pack='A', name='전결한도 직하 금액', params=['approval_limit'],
-          cond='전표금액이 전결 한도({approval_limit})의 90% 이상 100% 미만',
+SPEND = ['매출원가·제조원가', '인건비', '판관비·경비', '접대비·기부금', '경상연구개발비', '감가상각비', '대손상각비',
+         '이자비용', '영업외비용', '유형자산', '건설중인자산', '무형자산', '선급금·비용', '대여금·가지급금', '재고자산']
+
+
+@scenario(id='A13', pack='A', name='전결한도 직하 금액', params=['approval_limit', 'below_limit_repeat'],
+          cond='지출 전표(차변에 비용·자산 취득·선급·대여)의 전표금액이 전결 한도({approval_limit})의 90% 이상 100% 미만이고, '
+               '같은 거래처에 이런 전표가 {below_limit_repeat}건 이상(매출·수금 전표 제외)',
           follow_up='같은 거래의 분할 여부와 전결 회피 가능성 확인. 승인 문서 확인')
 def a13(ctx):
     lim = ctx.p('approval_limit')
     a = ctx.vouchers['amount']
-    return reason((a >= lim * 0.9) & (a < lim), f'전결 한도 {won(lim)}의 90~100% 미만')
+    m = (a >= lim * 0.9) & (a < lim) & has_group(ctx, 'debit', SPEND) & (ctx.vendor != '')
+    cnt = ctx.vendor[m].value_counts()
+    rep = m & ctx.vendor.map(cnt).ge(ctx.p('below_limit_repeat'))
+    return reason(rep, f'전결 한도 {won(lim)}의 90~100% 미만 지출; 같은 거래처 ' + ctx.vendor + ' '
+                  + ctx.vendor.map(cnt).fillna(0).astype(int).astype(str) + '건')
 
 
 @scenario(id='A14', pack='A', name='중복 전표', params=['dup_days', 'min_amount_ratio'],
