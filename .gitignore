@@ -49,3 +49,9 @@ workpaper_tools/sample_evidence_reviewer/input/*
 workpaper_tools/sample_evidence_reviewer/output/*
 workpaper_tools/sample_evidence_reviewer/settings.json
 !workpaper_tools/sample_evidence_reviewer/*/.gitkeep
+
+# jet_app: 결과·회사 프로필·샘플·회사 공휴일표는 커밋 금지
+jet_app/output/
+jet_app/profiles/
+jet_app/samples/
+jet_app/config/holidays*.xlsx
