@@ -4473,3 +4473,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 2. sejoong mapping_list 작성 → data_injector 실행
 
 ---
+
+## 2026-12-21 19:40
+
+**완료 작업**: JET 앱 3~6단계 완료. 3단계: 나머지 시나리오 54개(팩 A~H, 총 63개) 기존 평가절차 시트 차변·대변 조건대로 이식 + 시나리오별 단위 테스트(테스트 없는 시나리오 자동 검출). 4단계: 위험 질문 12개(분개장 기반 "예" 초안)·팩 등급(A 최소 보통, 사용자 조정+이유)·우선순위 점수(핵심2/추가1 × 높음3/보통2/낮음1, 상위 100 우선검토)·결과 엑셀 5시트(드롭다운·색·틀고정·필터). 5단계: Streamlit 4단계 화면(app.py), 프로필 저장, CLI run이 엑셀 생성, 런처 메뉴 추가. 6단계: 합성 분개장 생성기(tests/make_synthetic.py, 12개 시나리오 이상전표 심음), README 전면 작성. 테스트 58개 통과(ds-eco 회귀 407건 유지). ds-eco 전체 실행: 63개 중 37개 추출, 전표 979개, 9초
+**변경 파일**: jet_app/jet/scenarios/pack_a~h.py, base.py, params.yaml, engine.py, risk.py, pipeline.py, report/excel.py, cli.py, io/engine_adapter.py(엔진은 항상 journal_analyzer, root는 회사폴더 위치만), app.py, tests/*, README.md, launcher.py
+**미해결 이슈**: ds-eco 실제 결과 검토 필요 — B11(매출·매입 동일 거래처 267건), H02(잡손익+채권채무 99건), A13(전결 직하 94건)이 많음 → 파라미터·조건 조정 여부 blue sky 판단. E09 거래처는 예금 아닌 라인 거래처 사용. sejoong 계정 신뢰도 낮음 264개는 화면 ①에서 수정 가능
+**다음 할 일**:
+1. blue sky 화면 실사용(런처 → JET 분개 테스트) 후 피드백 반영
+2. 건수 많은 시나리오(B11·H02·A13) 조건 조정
+3. config/holidays.xlsx(설·추석·대체공휴일) 작성
+
+---
