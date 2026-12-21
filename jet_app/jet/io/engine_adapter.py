@@ -34,7 +34,7 @@ def load_company(company: str, root: str = None) -> tuple:
     comp_dir = os.path.join(root, company)
     if not os.path.isdir(comp_dir):
         raise LoadError(f'회사폴더가 없습니다: {comp_dir}')
-    eng = _engine(root)
+    eng = _engine(config.ENGINE_ROOT)   # 엔진은 항상 journal_analyzer 것. root는 회사폴더 위치만 바꾼다(합성 자료 등)
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         eng._run_company_converter(company)

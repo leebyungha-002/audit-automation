@@ -62,3 +62,38 @@ def summary_table(ctx: Context, results: list) -> pd.DataFrame:
                      '전표 수': len(hits), '금액': ctx.vouchers.loc[hits.index, 'amount'].sum() if len(hits) else 0,
                      '기존ID': sd.old_id, '비고': r['note']})
     return pd.DataFrame(rows)
+
+
+# 범위에서 뺀 시나리오(2026-12-21 결정) — 요약 시트에 사유와 함께 남긴다
+EXCLUDED = {
+    'A03': ('수기·비경상 분개', '수기·자동 구분 열이 분개장에 없음'),
+    'A09': ('라운드 금액', '기존 journal_analyzer 10번(라운드넘버)과 중복'),
+    'A11': ('입력자와 승인자 동일', '승인자 열이 분개장에 없음'),
+    'A12': ('미래 일자 전표', '분개장 추출일 별도 확인 필요'),
+    'A15': ('재무제표 직접 조정', '시산표·재무제표 조정명세 별도 자료 필요'),
+    'B03': ('기말 후 매출 취소·반품', '결산 후 분개장 필요'),
+    'C04': ('기말 후 지급·비용', '결산 후 분개장 필요'),
+    'C10': ('기말 원가 이연·부채 누락 징후', '계정별원장 잔액 필요'),
+    'D05': ('감가상각 중단 징후', '계정별원장 잔액 필요'),
+    'D12': ('비정상 잔액 부호', '계정별원장 잔액 필요'),
+    'E06': ('기말 윈도드레싱', '결산 후 분개장 필요'),
+    'E12': ('가수금·가지급금 장기 체류', '계정별원장 잔액 필요'),
+    'E13': ('임직원 계좌 일치', '임직원 계좌 목록 별도 자료 필요'),
+    'F01': ('특수관계자 거래', '기존 journal_analyzer 11번(특수관계자)과 중복'),
+    'F07': ('대여금 이자 미계상', '계정별원장 잔액 필요'),
+    'G04': ('법인카드 휴일 사용', '카드사 사용내역 별도 자료 필요'),
+    'I01~I04': ('이익조정 패턴(팩 I)', '계정별원장 기반 분석'),
+}
+
+
+class _Fmt(dict):
+    def __missing__(self, k):
+        return '{' + k + '}'
+
+
+def cond_text(sd, params: dict) -> str:
+    """추출 조건 문구의 {파라미터}를 실제 값으로 채운다."""
+    vals = _Fmt()
+    for k, v in params.items():
+        vals[k] = f'{v:,.0f}원' if isinstance(v, (int, float)) and v >= 10000 else (', '.join(v) if isinstance(v, list) else v)
+    return sd.cond.format_map(vals)

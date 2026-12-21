@@ -477,6 +477,19 @@ TOOLS = [
         "extra": "company_flag",
     },
     {
+        "category": "분개장분석_파이썬",
+        "name": "JET 분개 테스트 (jet_app)",
+        "desc": "회사 위험 질문 12개와 전체 중요성으로 고위험 분개를 추출하는 브라우저 화면(시나리오 63개, 팩 A~H).\n"
+                "▶ 회사를 고르고 실행 → ① 데이터 검증·계정그룹 확인 ② 중요성·위험 질문 ③ 실행 ④ 결과 엑셀(5시트).\n"
+                "분개장은 기존 journal_analyzer 엔진으로 불러오며 결과는 jet_app/output/<회사>/ 에 저장. 답변·설정은 회사 프로필에 저장되어 다음에 재사용.\n"
+                "⚠ 사용을 마치면 [중지]를 눌러 서버를 종료하세요.",
+        "cmd": ["python", "-m", "streamlit", "run", str(ROOT / "jet_app" / "app.py"),
+                "--browser.gatherUsageStats", "false", "--"],   # '--' 뒤 --company 는 app.py 인자
+        "cwd": str(ROOT / "jet_app"),
+        "company": "journal",
+        "extra": "company_flag",
+    },
+    {
         "category": "주석 검증",
         "name": "감사주석 검증 - JS회사 (note_verifier)",
         "desc": "정산표/DSD와 감사조서 주석을 시트별 비교 검증 — 블록1 자동채움 + 차이 색상 표시 (java_script_companies 회사)",

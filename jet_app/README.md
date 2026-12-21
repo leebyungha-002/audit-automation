@@ -1,37 +1,138 @@
 # JET(Journal Entry Test) 앱
 
-회사의 재무위험에 맞춰 고위험 분개를 추출하는 앱. 분개장은 기존 `journal_analyzer` 엔진으로 불러온다
-(convert_journal → load_data → 회사 preprocess.py → 공통 전처리). 엔진·task_list·회사 py는 고치지 않는다.
+회사의 재무위험에 맞춰 고위험 분개를 추출하는 앱입니다. 분개장은 기존 `journal_analyzer` 엔진으로 불러옵니다
+(convert_journal → load_data → 회사 preprocess.py → 공통 전처리). 엔진·task_list·회사 py는 고치지 않습니다.
+회사 자료는 PC 안에서만 처리하며 외부 서버로 보내지 않습니다.
 
-> 개발 진행 중 — 2단계까지 완료: 데이터 불러오기·계정그룹·0단계 검증, 시나리오 엔진과 회귀 9개 시나리오
-> (ds-eco로 기존 결과와 전표 단위 완전 일치, 407건). 나머지 시나리오·엑셀 5시트·화면은 다음 단계.
+- 사용자 입력은 3가지: **① 회사 폴더 ② 전체 중요성 ③ 회사 위험 질문 12개**(예/아니오/모름). 나머지는 기본값.
+- 시나리오 63개(팩 A~H)를 전부 실행하고, 위험등급은 **우선순위 점수**에만 씁니다.
+- 결과 엑셀은 **5시트 고정**: 요약 / 추출전표 / 전표라인 / 파라미터·시나리오 / 계정그룹.
 
-## 실행 (jet_app 폴더에서)
+## 설치
 
+anaconda 파이썬에 이미 들어 있는 패키지로 동작합니다: pandas, openpyxl, xlsxwriter, pyyaml, streamlit, pytest.
+없으면 `pip install pandas openpyxl xlsxwriter pyyaml streamlit pytest`.
+
+## 실행 방법
+
+### 1) 런처(가장 쉬움)
+`launcher.bat` → **[분개장분석_파이썬] JET 분개 테스트** → 회사 선택 → 실행. 브라우저 화면이 열립니다.
+사용을 마치면 런처에서 [중지]를 누릅니다.
+
+### 2) 화면 직접 실행 (jet_app 폴더에서)
 ```
-python -m jet list                          # 회사 목록 (journal_analyzer 아래 data/current에 분개장이 있는 폴더)
-python -m jet inspect --company ds-eco      # 1단계 검증 → output/<회사>/JET_1단계검증_*.xlsx
-python -m jet run --company ds-eco --materiality 1375311340 --regress   # 시나리오 실행 + 기존 결과와 비교
-python -m pytest -q tests                   # 단위 테스트(회귀 포함 ~40초, 빠르게: -m "not slow")
+python -m streamlit run app.py -- --company ds-eco
 ```
+한 페이지 4단계입니다.
+
+| 단계 | 할 일 |
+|---|---|
+| ① 회사 선택·데이터 검증 | 회사 고르고 "분개장 불러오기". 차대 일치·결번·기간 확인. **미분류·신뢰도 낮음 계정만** 계정그룹을 골라 저장 |
+| ② 중요성·회사 위험 | 전체 중요성 입력(추출 하한 = 5% 자동). 질문 12개 — 분개장으로 알 수 있는 것은 "예" 초안과 근거가 미리 채워짐. 팩 등급은 이유를 적고 직접 조정 가능 |
+| ③ 실행 | "시나리오 실행 및 결과 엑셀 만들기". 필요하면 "낮음 팩 제외" 선택(요약에 사유 기록) |
+| ④ 결과 | 시나리오별 결과·우선검토 전표 확인, 엑셀 내려받기 |
+
+답변·파라미터·계정그룹 수정분은 `profiles/<회사>.json`에 저장되어 다음 실행에 다시 쓰입니다.
+
+### 3) 명령줄
+```
+python -m jet list                                         # 회사 목록
+python -m jet inspect --company ds-eco                     # 데이터 검증만 → output/<회사>/JET_1단계검증_*.xlsx
+python -m jet run --company ds-eco --materiality 1375311340 # 실행 → output/<회사>/JET_결과_*.xlsx
+python -m jet run --company ds-eco --regress               # 중요성은 프로필 값, 기존 결과(reference/)와 비교
+python -m jet run --company ds-eco --period-end 2026-12-31 --exclude-low
+```
+명령줄에서는 저장된 답변이 우선이고, 없는 질문은 분개장 초안("예"), 그래도 없으면 "모름"으로 봅니다.
+
+### 4) 회사 자료 없이 시험해 보기
+```
+python tests/make_synthetic.py                             # samples/synthetic/ 에 합성 분개장 생성
+python -m jet run --root samples --company synthetic --materiality 1000000000
+```
+
+## 결과 엑셀 5시트
+
+| 시트 | 내용 |
+|---|---|
+| 요약 | 회사·기간·결산일·중요성, 0단계 검증(경고는 빨간색), 팩별 위험등급과 근거, 질문 답변, 시나리오별 결과표(추출 노랑·추출 없음 초록·자료 없음 회색), 범위 제외 시나리오, 결론 |
+| 추출전표 | 1행 1전표. 걸린 시나리오·우선순위 점수·**우선검토**(상위 100건, 고급 설정에서 변경)·추출 사유, **검토 결과 드롭다운**(이상 없음/추가확인/왜곡 발견)·검토자·비고 |
+| 전표라인 | 추출된 전표의 모든 라인. 전표키로 필터해 한 전표를 통째로 봄 |
+| 파라미터·시나리오 | 이번 실행의 파라미터 값·근거와 시나리오 정의(조서 첨부용) |
+| 계정그룹 | 계정별 그룹·배정 근거·신뢰도·라인 수·전표 수 |
+
+**우선순위 점수** = Σ(시나리오 가중치 × 팩 등급 가중치). 핵심 2·추가 1, 높음 3·보통 2·낮음 1.
+**팩 등급**: 연결된 질문 중 예·모름 0개 낮음, 1개 보통, 2개 이상 높음. 팩 A는 최소 보통.
+
+결과 상태: `추출` / `추출 없음` / `자료 없음`(입력일시·입력자 열 등 필요 자료가 없음) / `해당계정 없음`.
 
 ## 폴더
 
 | 경로 | 내용 |
 |---|---|
+| `app.py` | 화면(Streamlit) |
+| `jet/cli.py`, `jet/pipeline.py` | 명령줄, 한 번의 실행(시나리오 → 등급 → 점수 → 엑셀) |
 | `jet/io/engine_adapter.py` | 기존 엔진 호출. 당기(data/current) 행만 사용 |
-| `jet/io/normalize.py` | 표준 라인 테이블. 전표키는 엔진의 `전표그룹키`, 음수 금액은 반대편으로 옮겨 판정 |
+| `jet/io/normalize.py` | 표준 라인 테이블. 전표키는 엔진의 `전표그룹키`(일자+전표번호), 음수 금액은 반대편으로 옮겨 판정 |
 | `jet/groups/rules.yaml` | 계정그룹 29개 자동 배정 규칙(위에서부터 첫 일치). 더존 숫자 코드만 코드 범위 적용 |
 | `jet/checks/integrity.py` | 0단계 검증: 차대 일치, 전표번호 결번, 기간·결산일 |
-| `jet/scenarios/` | `base.py`(데코레이터·헬퍼) + `pack_a.py`… 팩별 시나리오. 시나리오 하나 = 함수 하나 |
-| `jet/engine.py`, `jet/params.yaml` | 시나리오 실행·결과 상태 4가지, 파라미터 기본값(근거 포함) |
+| `jet/scenarios/pack_a.py` … `pack_h.py` | 시나리오. **시나리오 하나 = 함수 하나** |
+| `jet/scenarios/base.py` | 데코레이터와 헬퍼(`has_group`, `lacks_group`, `near_period_end`, `text_has`, `amount_at_least` …) |
+| `jet/params.yaml` | 파라미터 기본값과 근거(작성자 실무 판단 — 감사팀 검토 필요) |
+| `jet/risk.py` | 위험 질문 12개, 답변 초안, 팩 등급, 우선순위 점수 |
+| `jet/report/excel.py` | 결과 엑셀 5시트 |
 | `jet/regression.py` | `reference/` 기존 결과와 전표 단위 비교 |
-| `jet/calendar_kr.py` | 휴일: 주말 + 양력 고정 공휴일 + `config/holidays.xlsx`(설·추석·대체공휴일은 여기에) |
-| `profiles/<회사>.json` | 회사별 설정(질문 답변·파라미터·계정그룹 수정분) — git 제외 |
-| `output/<회사>/` | 결과 엑셀 — git 제외 |
+| `jet/calendar_kr.py` | 휴일: 주말 + 양력 고정 공휴일 + `config/holidays.xlsx`(설·추석·대체공휴일은 여기에 일자 열로) |
+| `profiles/`, `output/`, `samples/`, `reference/` | 회사 설정·결과·합성 자료·기존 결과 — git 제외 |
+
+## 시나리오 추가 방법 (함수 하나 + 테스트 하나)
+
+예: "차변에 접대비·기부금, 대변에 가지급금이 있는 전표"를 추가한다면 `jet/scenarios/pack_g.py` 끝에:
+
+```python
+@scenario(id='G05', pack='G', name='가지급금으로 접대비 정리', tier=EXTRA,
+          groups=['접대비·기부금'],                        # 분개장에 이 그룹이 없으면 '해당계정 없음'
+          cond='차변에 접대비·기부금, 대변에 대여금·가지급금이 있는 전표',
+          follow_up='가지급금 사용 내역과 증빙 확인. 업무 관련성 검토')
+def g05(ctx):
+    m = has_group(ctx, 'debit', ['접대비·기부금']) & has_group(ctx, 'credit', ['대여금·가지급금'])
+    return reason(m, '차변 포함: 접대비·기부금 / 대변 포함: 대여금·가지급금')
+```
+
+- `has_group`(그 쪽에 그룹이 하나라도 있음), `lacks_group`(그 쪽에 나열 그룹이 아닌 계정이 있음 = 기존 '제외' 조건).
+  차변·대변 조건은 같은 전표 안에서 함께 성립합니다.
+- 금액 조건은 `amount_at_least(ctx, ctx.min_amount)`(추출 하한), 기간은 `near_period_end(ctx, ctx.p('days_near_end'))`,
+  적요 단어는 `text_has(ctx, ['단어', ...])`.
+- 새 파라미터가 필요하면 `params.yaml`에 값·이름·근거를 넣고 `ctx.p('키')`로 씁니다. `cond`의 `{키}`는 실제 값으로 채워집니다.
+- 테스트는 `tests/test_scenarios_stage3.py`에 한 개 추가합니다(모든 시나리오에 테스트가 있는지 자동 검사함):
+
+```python
+def test_g05_entertainment_by_advance():
+    vs = [T('2026-03-02', 'V1', '[81300]접대비', '[13400]가지급금', 1000),
+          T('2026-03-02', 'V2', '[81300]접대비', '[10300]보통예금', 1000)]
+    assert run('G05', *vs) == (HIT, {'V1'})
+```
+
+## 테스트
+
+```
+python -m pytest -q tests                 # 전체(ds-eco 회귀 포함 약 40초)
+python -m pytest -q tests -m "not slow"   # 회귀 제외(약 20초)
+```
+- 시나리오마다 이상 전표를 심어 정확히 그 전표만 잡히는지, 경계값(하한 정확히 같은 금액, 결산일 정확히 N일 전,
+  음수 금액, 매일 1부터 시작하는 전표번호, 빈 적요)과 결과 상태 4가지를 확인합니다.
+- 합성 분개장으로 엔진 로딩부터 엑셀 5시트까지 끝까지 실행합니다.
+- **회귀**: ds-eco 분개장(23,424라인·5,555전표, 중요성 1,375,311,340원, 결산일 2026-10-31)으로 기존 JET 결과의
+  9개 절차(A01·A05·A06·A07·D01·D02·D03·E02·F05)를 전표 단위로 재현합니다(합계 407건 완전 일치).
 
 ## 범위에서 뺀 것 (2026-12-21 결정)
 
 원장 기반 시나리오(팩 I, C10, D05, D12, E12, F07, D03 체류)와 원장 대사, 입력자·승인자·수기 구분이 필요한
 A03·A11, 별도 자료가 필요한 A12·A15·E13·G04, 결산 후 분개장이 필요한 B03·C04·E06,
-기존 앱과 겹치는 A09(라운드 금액)·F01(특수관계자). A02·A04는 분개장에 작성일·작성자 열이 있을 때만 실행.
+기존 앱과 겹치는 A09(라운드 금액)·F01(특수관계자). A02·A04는 분개장에 작성일·작성자 열이 있을 때만 실행합니다.
+뺀 시나리오와 사유는 결과 요약 시트에도 나옵니다.
+
+## 알아 둘 점
+
+- 결산일 기본값은 분개장 마지막 전표일이 속한 달의 말일입니다(중간감사면 그 달 말). 화면·`--period-end`로 바꿉니다.
+- 설·추석·대체공휴일은 `config/holidays.xlsx`를 넣어야 휴일 시나리오(A10·E11)에 반영됩니다.
+- 큰 회사(예: 70만 라인)는 엔진 불러오기에 몇 분 걸립니다. 화면에서는 한 번 불러오면 다시 읽지 않습니다.
