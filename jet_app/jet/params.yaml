@@ -52,3 +52,58 @@ repair_words:           # P22
   label: 수선 키워드
   old: P22
   basis: 일반적 기본값(작성자 판단)
+close_date:             # P08
+  value: null
+  label: 결산 마감 기준일
+  old: P08
+  basis: 비워 두면 결산일 + 1개월(기존 파일 예시 2026-12-31 → 2027-01-31). 실제 장부 마감일로 교체
+dup_days:               # P11
+  value: 7
+  label: 분할·중복 탐색 일수
+  old: P11
+  basis: 일반적 기본값(작성자 판단)
+spike_ratio:            # P12
+  value: 2
+  label: 급증·급감 배수
+  old: P12
+  basis: 일반적 기본값(작성자 판단)
+work_start:             # P13
+  value: '07:00'
+  label: 정상 입력 시작 시각
+  old: P13
+  basis: 일반적 기본값(작성자 판단). 입력일시에 시각이 있을 때만 사용
+work_end:               # P14
+  value: '22:00'
+  label: 정상 입력 종료 시각
+  old: P14
+  basis: 일반적 기본값(작성자 판단)
+cash_like_words:        # P17
+  value: [상품권, 기프트, 골드바, 선물]
+  label: 환금성 키워드
+  old: P17
+  basis: 일반적 기본값(작성자 판단)
+legal_words:            # P23
+  value: [소송, 합의, 배상, 보상, 하자, 지체상금, 과징금, 벌금, 과태료, 복구]
+  label: 법적 의무 키워드
+  old: P23
+  basis: 일반적 기본값(작성자 판단)
+inventory_words:        # P24
+  value: [평가손실, 환입, 감모, 폐기, 진부화, 실사]
+  label: 재고평가 키워드
+  old: P24
+  basis: 일반적 기본값(작성자 판단)
+subsidy_words:          # P25
+  value: [보조금, 출연금, 지원금, 국고]
+  label: 보조금 키워드
+  old: P25
+  basis: 일반적 기본값(작성자 판단)
+tax_words:              # P26
+  value: [추징, 가산세, 가산금, 경정, 세무조사]
+  label: 세금 추징 키워드
+  old: P26
+  basis: 일반적 기본값(작성자 판단)
+review_cap:             # 신규
+  value: 100
+  label: 우선검토 상한(전표 수)
+  old: 신규
+  basis: 점수 상위 N건에 '우선검토' 표시(작성자 판단)

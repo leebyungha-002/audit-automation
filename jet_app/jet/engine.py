@@ -5,8 +5,8 @@ import os
 import pandas as pd
 import yaml
 
-from jet.scenarios import pack_a, pack_d, pack_e, pack_f  # noqa: F401 — 데코레이터 등록
-from jet.scenarios.base import REGISTRY, Context
+from jet.scenarios import pack_a, pack_b, pack_c, pack_d, pack_e, pack_f, pack_g, pack_h  # noqa: F401 — 데코레이터 등록
+from jet.scenarios.base import REGISTRY, Context, NoAccount
 
 PARAMS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'params.yaml')
 STATUS_HIT, STATUS_NONE, STATUS_NODATA, STATUS_NOACCT = '추출', '추출 없음', '자료 없음', '해당계정 없음'
@@ -17,7 +17,7 @@ def load_params(overrides: dict = None) -> dict:
     with open(PARAMS_PATH, encoding='utf-8') as f:
         spec = yaml.safe_load(f)
     params = {k: v['value'] for k, v in spec.items()}
-    params.update(overrides or {})
+    params.update({k: v for k, v in (overrides or {}).items() if v is not None})
     return params
 
 
@@ -43,10 +43,14 @@ def run_all(ctx: Context, ids: list = None) -> list:
             out.append({'id': sid, 'def': sd, 'status': STATUS_NOACCT, 'hits': pd.Series(dtype=object),
                         'note': f'분개장에 {", ".join(sd.groups)} 계정 없음'})
             continue
-        hits = sd.func(ctx)
+        try:
+            hits = sd.func(ctx)
+        except NoAccount as e:
+            out.append({'id': sid, 'def': sd, 'status': STATUS_NOACCT, 'hits': pd.Series(dtype=object), 'note': str(e)})
+            continue
         hits = hits[hits.index.isin(ctx.vouchers.index)]
         out.append({'id': sid, 'def': sd, 'status': STATUS_HIT if len(hits) else STATUS_NONE,
-                    'hits': hits, 'note': ''})
+                    'hits': hits.astype(str), 'note': ctx.notes.get(sid, '')})
     return out
 
 
