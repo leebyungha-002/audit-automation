@@ -1,0 +1,54 @@
+# 시나리오 파라미터 기본값. 기본값은 기준서가 정한 값이 아니라 작성자의 실무 판단이다 — 감사팀 검토 필요.
+# 사용자가 입력하는 값은 전체 중요성 하나뿐이고, 나머지는 여기 기본값 또는 프로필(params)의 변경분을 쓴다.
+# old: 기존 JET 테스트 B 파라미터 번호
+
+materiality:            # P02 전체 중요성 — 실행 때 입력(필수)
+  value: null
+  label: 전체 중요성
+  old: P02
+  basis: 감사팀이 정한 전체 중요성 금액
+min_amount_ratio:       # P27
+  value: 0.05
+  label: 추출 하한 비율
+  old: P27
+  basis: 전체 중요성의 5% — 명백히 사소한 금액 수준(작성자 판단)
+approval_limit:         # P05
+  value: 10000000
+  label: 전결·승인 한도
+  old: P05
+  basis: 예시값. 회사 전결규정 확인 후 교체
+days_near_end:          # P07
+  value: 10
+  label: 기말 전후 일수
+  old: P07
+  basis: 일반적 기본값(작성자 판단)
+rare_count:             # P10
+  value: 5
+  label: 희소 기준 건수
+  old: P10
+  basis: 일반적 기본값(작성자 판단)
+link_days:              # P18
+  value: 30
+  label: 전후 연결 탐색 일수
+  old: P18
+  basis: 일반적 기본값(작성자 판단)
+short_memo_len:         # P19
+  value: 2
+  label: 부실 적요 글자 수
+  old: P19
+  basis: 일반적 기본값(작성자 판단)
+adjust_words:           # P15
+  value: [수정, 정정, 조정, 취소, 오류, 이중, 재분류, 임의, 지시]
+  label: 정정·조정 키워드
+  old: P15
+  basis: 일반적 기본값(작성자 판단)
+officer_words:          # P16
+  value: [회장, 대표, 사장, 임원, 주주]
+  label: 임원 키워드
+  old: P16
+  basis: 일반적 기본값(작성자 판단). 임원 성명 추가 권장
+repair_words:           # P22
+  value: [수선, 수리, 보수, 정비, 교체, 유지, 도색]
+  label: 수선 키워드
+  old: P22
+  basis: 일반적 기본값(작성자 판단)

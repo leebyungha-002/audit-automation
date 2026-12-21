@@ -3,6 +3,8 @@
 
   python -m jet list                          회사 목록
   python -m jet inspect --company ds-eco      1단계: 표준 테이블·계정그룹·0단계 검증 → 검증 엑셀
+  python -m jet run --company ds-eco --materiality 1375311340 [--period-end 2026-10-31] [--regress]
+                                              시나리오 실행(2단계: 결과표 출력, 엑셀 5시트는 4단계)
 """
 import argparse
 import os
@@ -82,6 +84,33 @@ def cmd_inspect(args):
     print(f'[완료] {_write_inspect(res)}')
 
 
+def cmd_run(args):
+    from jet import engine, regression
+    from jet.scenarios.base import Context
+    try:
+        res = prepare(args.company, args.root)
+    except LoadError as e:
+        print(f'[오류] {e}')
+        sys.exit(1)
+    params = engine.load_params({**res['profile']['params'], 'materiality': args.materiality})
+    period_end = args.period_end or res['checks']['period']['결산일(자동)']
+    ctx = Context(res['lines'], res['accounts'], params, period_end)
+    results = engine.run_all(ctx)
+    table = engine.summary_table(ctx, results)
+    hit_keys = set().union(*[set(r['hits'].index) for r in results]) if results else set()
+    print(f'[{args.company}] 결산일 {ctx.period_end:%Y-%m-%d}, 추출 하한 {ctx.min_amount:,.0f}원')
+    print(table.to_string(index=False, formatters={'금액': '{:,.0f}'.format}))
+    print(f'  추출 전표(중복 제외) {len(hit_keys):,}개')
+    if args.regress:
+        ref = regression.reference_file()
+        if not ref:
+            print('[회귀] reference/ 에 기존 결과 파일이 없습니다')
+            return
+        cmp = regression.compare(ctx, results, regression.load_reference(ref))
+        print('[회귀 검증] 기존 결과와 전표 단위 비교')
+        print(cmp.to_string(index=False))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='jet', description='JET(Journal Entry Test) 앱')
     ap.add_argument('--root', default=None, help='회사폴더 루트(기본: audit-automation/journal_analyzer)')
@@ -89,5 +118,10 @@ def main(argv=None):
     sub.add_parser('list', help='회사 목록')
     p = sub.add_parser('inspect', help='1단계 검증(표준 테이블·계정그룹·0단계 검증)')
     p.add_argument('--company', required=True)
+    p = sub.add_parser('run', help='시나리오 실행')
+    p.add_argument('--company', required=True)
+    p.add_argument('--materiality', type=float, required=True, help='전체 중요성 금액(원)')
+    p.add_argument('--period-end', default=None, help='결산일(기본: 분개장 마지막 달 말일)')
+    p.add_argument('--regress', action='store_true', help='reference/ 기존 결과와 전표 단위 비교')
     args = ap.parse_args(argv)
-    {'list': cmd_list, 'inspect': cmd_inspect}[args.cmd](args)
+    {'list': cmd_list, 'inspect': cmd_inspect, 'run': cmd_run}[args.cmd](args)

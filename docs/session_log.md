@@ -4439,3 +4439,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. 3단계 이후: 나머지 시나리오, 엑셀 5시트, Streamlit·프로필
 
 ---
+
+## 2026-12-21 18:30
+
+**완료 작업**: JET 앱 2단계 — 시나리오 데코레이터·Context·헬퍼(has_group/lacks_group/has_pl/text_has 등), params.yaml(근거 포함), 엔진(결과 상태 4가지), 회귀 9개(A01·A05·A06·A07·D01·D02·D03·E02·F05) 이식, CLI `run --regress`. ds-eco 회귀: 9개 모두 기존 결과와 전표 단위 완전 일치, 합계 407건·금액 일치. A07은 거래처 빈 라인끼리 짝짓기 제외가 기존 기준(처음엔 30건 초과). 테스트 18개 통과(회귀 포함 42초)
+**변경 파일**: jet_app/jet/scenarios/*, jet/engine.py, jet/params.yaml, jet/regression.py, jet/cli.py, tests/test_scenarios_stage2.py, pytest.ini, README.md, .gitignore(jet_app/reference/)
+**미해결 이슈**: brantree 합계행 엔진 포함 문제(사용자 확인 대기), sejoong 계정 신뢰도 낮음 264개
+**다음 할 일**:
+1. JET 3단계: 나머지 시나리오(A02·A04 포함, 범위 제외분 빼고 약 54개) + 시나리오별 단위 테스트
+2. 4단계: 우선순위 점수·엑셀 5시트
+3. 5단계: Streamlit 4단계 화면·프로필·런처 메뉴
+
+---

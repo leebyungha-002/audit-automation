@@ -55,3 +55,4 @@ jet_app/output/
 jet_app/profiles/
 jet_app/samples/
 jet_app/config/holidays*.xlsx
+jet_app/reference/
