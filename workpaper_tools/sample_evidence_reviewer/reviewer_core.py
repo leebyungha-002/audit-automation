@@ -241,14 +241,19 @@ def sheet_aliases(sheet):
 
 # 파일명 앞부분 '<이름>_<번호>[.<번호>...]' — 번호는 3자리까지(뒤에 붙는 날짜 20260710과 구분).
 # '판관비_7.8.20260704_태웅로직스.pdf' → ('판관비', [7, 8])
-_SHEET_NO_RE = re.compile(r"^(.+?)_(\d{1,3}(?:\.\d{1,3})*)(?=[._\s\-(\[]|$)")
+# '~'는 범위: '판관비_1~5_증빙모음.pdf' → No 1~5 ('1-2'는 'No 1의 두 번째 파일'일 수 있어 범위로 보지 않음)
+_SHEET_NO_RE = re.compile(r"^(.+?)_(\d{1,3}(?:[.~]\d{1,3})*)(?=[._\s\-(\[]|$)")
 
 
 def parse_sheet_no(path):
     m = _SHEET_NO_RE.match(Path(path).stem)
     if not m:
         return None, []
-    return _plain(m.group(1)), [int(x) for x in m.group(2).split(".")]
+    nums = []
+    for part in m.group(2).split("."):
+        ends = [int(x) for x in part.split("~")]
+        nums += range(min(ends), max(ends) + 1)
+    return _plain(m.group(1)), nums
 
 
 def match_by_sheet_no(files, sheet, no):
@@ -475,6 +480,103 @@ def group_pages(page_types):
             docs[-1]["pages"].append(i)
         else:
             docs.append({"type": t, "pages": [i]})
+    return docs
+
+
+# ── 여러 샘플을 묶은 PDF에서 이 샘플의 페이지 찾기 ─────────────────────────────
+_CORP_RE = re.compile(r"주식회사|유한회사|\(주\)|\(유\)|㈜")
+_DATE_RE = re.compile(r"(?<!\d)(20\d{2}|\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)|(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)")
+
+
+def _name_key(s):
+    return re.sub(r"[^0-9a-z가-힣]", "", _CORP_RE.sub("", str(s or "").lower()))
+
+
+def _dates(text):
+    out = set()
+    for m in _DATE_RE.finditer(text):
+        y, mo, d = m.group(1, 2, 3) if m.group(1) else m.group(4, 5, 6)
+        y, mo, d = int(y) + (2000 if len(y) == 2 else 0), int(mo), int(d)
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            out.add((y, mo, d))
+    return out
+
+
+def page_facts(texts):
+    """페이지별 글자 → 대조용 {금액 집합, 일자 집합, 이름 비교용 글자, 원문}."""
+    return [{"nums": {int(n.replace(",", "")) for n in re.findall(r"(?<![\d,.])\d{1,3}(?:,\d{3})+(?![\d,])|(?<![\d,.])\d{4,12}(?![\d,])", t)},
+             "dates": _dates(t), "name": _name_key(t), "text": t} for t in texts]
+
+
+def find_sample_pages(facts, values, used=()):
+    """이 샘플의 증빙으로 보이는 페이지 → [{page, score, why}] (가장 많이 일치한 페이지들만, 쪽 순서).
+
+    금액(또는 부가세 10% 포함 금액)이나 샘플번호·전표번호가 있거나, 거래처와 일자가 함께 있는 페이지만 후보.
+    일치 정도가 같으면 다른 샘플에 이미 지정된 페이지(used)보다 아직 안 쓴 페이지를 고른다
+    (매월 같은 금액이 반복되는 임차료·리스료 등).
+    """
+    amounts = set()
+    for c in ("샘플금액", "차변", "대변", "금액"):
+        try:
+            a = abs(round(float(str(values.get(c) or 0).replace(",", ""))))
+        except (ValueError, OverflowError):
+            continue
+        if a >= 1000:
+            amounts.add(a)
+    vat = {a + a // 10 for a in amounts} | {round(a * 1.1) for a in amounts}
+    dates = _dates(_norm(values.get("전표일자")))
+    vendor = _name_key(values.get("거래처명") or values.get("거래처"))
+    ids = [_norm(values.get(c)) for c in ("증빙번호", "샘플번호", "전표번호")]
+    id_pats = [re.compile(r"(?<![0-9A-Za-z])" + re.escape(i) + r"(?![0-9A-Za-z])", re.IGNORECASE) for i in ids if len(i) >= 4]
+    hits = []
+    for pg, f in enumerate(facts, 1):
+        why, score = [], 0
+        by_id = any(p.search(f["text"]) for p in id_pats)
+        by_amt = bool(f["nums"] & amounts)
+        by_vat = not by_amt and bool(f["nums"] & vat)
+        by_vendor = len(vendor) >= 2 and vendor in f["name"]
+        by_date = bool(f["dates"] & dates)
+        for ok, pt, label in ((by_id, 6, "샘플·전표번호"), (by_amt, 4, "금액"), (by_vat, 3, "부가세 포함 금액"),
+                              (by_vendor, 2, "거래처"), (by_date, 2, "일자")):
+            if ok:
+                score += pt
+                why.append(label)
+        if by_id or by_amt or by_vat or (by_vendor and by_date):
+            hits.append({"page": pg, "score": score, "why": why})
+    if not hits:
+        return []
+    best = max(h["score"] for h in hits)
+    hits = [h for h in hits if h["score"] == best]
+    return [h for h in hits if h["page"] not in used] or hits
+
+
+def used_pages(progress, file, n_pages, skip):
+    """같은 파일에서 다른 샘플에 이미 지정한 페이지 → {페이지: [샘플]}. skip=(시트, 엑셀행)은 현재 샘플."""
+    out = {}
+    for s, entries in progress.items():
+        if not isinstance(entries, dict):
+            continue
+        for erow, e in entries.items():
+            if (s, erow) == skip:
+                continue
+            for d in e.get("docs") or []:
+                if d.get("file") == file:
+                    for p in parse_pages(d.get("pages"), n_pages):
+                        name = e.get("key") or f"No {e.get('no')}"
+                        if name not in out.setdefault(p, []):
+                            out[p].append(name)
+    return out
+
+
+def candidate_docs(pages, texts, rules):
+    """후보 페이지 → 증빙 구분표 초기값. 이어진 페이지이고 종류가 같거나 추정 못 하면 한 줄로 묶는다."""
+    docs = []
+    for p in pages:
+        t = guess_type(texts[p - 1], rules)
+        if docs and p == docs[-1]["pages"][-1] + 1 and t in ("", docs[-1]["type"]):
+            docs[-1]["pages"].append(p)
+        else:
+            docs.append({"type": t, "pages": [p]})
     return docs
 
 

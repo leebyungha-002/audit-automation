@@ -64,6 +64,11 @@ def read_table(path, mtime):
     return pd.read_excel(p, sheet_name=None, header=None, dtype=str)
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
+def pdf_page_facts(path, mtime):
+    return core.page_facts(pdf_page_texts(path, mtime))
+
+
 def file_info(path: Path, rules):
     """→ (페이지 수, 자동 추정 문서 구간 목록, 글자 있는 페이지 수)."""
     ext = path.suffix.lower()
@@ -80,8 +85,12 @@ def file_info(path: Path, rules):
     return 1, [{"type": by_name, "pages": [1]}], 0
 
 
-def show_file(path: Path, key, n_pages):
-    """썸네일 + 크게 보기(여러 쪽 고르면 나란히)."""
+def show_file(path: Path, key, n_pages, focus=None, marks=None):
+    """썸네일 + 크게 보기(여러 쪽 고르면 나란히).
+
+    focus: 묶음 PDF에서 이 샘플의 후보 페이지(처음에 크게 보여줌), marks: {페이지: 썸네일 설명}.
+    """
+    marks = marks or {}
     ext = path.suffix.lower()
     mtime = path.stat().st_mtime
     try:
@@ -90,12 +99,17 @@ def show_file(path: Path, key, n_pages):
         elif ext in core.PDF_EXT:
             if n_pages > 1:
                 per = 8
-                for start in range(0, n_pages, per):
+                thumbs = list(range(n_pages))
+                if focus and n_pages > 16 and not st.checkbox(f"전체 {n_pages}쪽 썸네일 보기", key=f"all_{key}",
+                                                              help="끄면 후보 페이지와 그 앞뒤 2쪽만 보여줍니다."):
+                    thumbs = [pg for pg in thumbs if any(abs(pg + 1 - f) <= 2 for f in focus)]
+                for start in range(0, len(thumbs), per):
                     cols = st.columns(per)
-                    for j, pg in enumerate(range(start, min(start + per, n_pages))):
-                        cols[j].image(pdf_page_png(str(path), mtime, pg, 30), caption=f"p.{pg + 1}", width="stretch")
+                    for j, pg in enumerate(thumbs[start:start + per]):
+                        cols[j].image(pdf_page_png(str(path), mtime, pg, 30),
+                                      caption=f"p.{pg + 1}{marks.get(pg + 1, '')}", width="stretch")
                 big = st.multiselect("크게 볼 페이지 (2~3개 고르면 나란히 비교)", list(range(1, n_pages + 1)),
-                                     default=[1], max_selections=3, key=f"big_{key}")
+                                     default=(focus or [1])[:3], max_selections=3, key=f"big_{key}")
             else:
                 big = [1]
             if big:
@@ -317,6 +331,7 @@ with left:
             txt = core._norm(v)
         st.markdown(f"**{k}**  \n{txt if txt else '-'}")
 
+need_pages = []    # 묶음 PDF인데 이 샘플의 페이지를 아직 정하지 않은 파일
 docs = []          # 화면에서 정한 증빙 묶음: {file, pages, type, n}
 with right:
     st.subheader("🖼️ 증빙")
@@ -341,10 +356,44 @@ with right:
                 with t:
                     fn = fname(p)
                     n_pages, auto_docs, n_text = file_info(p, rules)
-                    show_file(p, f"{rk}|{fn}", n_pages)
                     # 이 파일 안의 증빙 구분 — 저장된 값 > 자동 추정
                     prev = [d for d in saved_docs if d["file"] == fn]
-                    if prev:
+                    bundle, cands, focus, marks = False, [], None, {}
+                    if p.suffix.lower() in core.PDF_EXT and n_pages > 1:
+                        used = core.used_pages(ss.progress, fn, n_pages, (sheet, erow))
+                        # 파일명에 번호가 여럿이거나, 이름으로 연결되지 않아 직접 고른 PDF는 묶음으로 본다
+                        guess = len(core.parse_sheet_no(p)[1]) > 1 or p not in matches or bool(used)
+                        if prev:
+                            guess = guess and all(d["pages"] for d in prev)
+                        bundle = st.checkbox("여러 샘플을 묶은 PDF (이 샘플의 페이지만 증빙으로 기록)", value=guess,
+                                             key=f"bundle_{rk}|{fn}",
+                                             help="켜면 전표의 금액·일자·거래처·샘플번호가 있는 페이지를 찾아 채웁니다. "
+                                                  "PDF 전체가 이 샘플의 증빙이면 끄세요.")
+                    if bundle:
+                        mt = p.stat().st_mtime
+                        cands = core.find_sample_pages(pdf_page_facts(str(p), mt), row["values"], used)
+                        marks = {pg: f" ({', '.join(who)})" for pg, who in used.items()}
+                        for h in cands:
+                            marks[h["page"]] = " ★" + marks.get(h["page"], "")
+                        focus = ([pg for d in prev for pg in core.parse_pages(d["pages"], n_pages)]
+                                 or [h["page"] for h in cands])
+                        if cands:
+                            st.success("후보 페이지(★): " + " / ".join(f"p.{h['page']} — {'·'.join(h['why'])} 일치" for h in cands[:8])
+                                       + (f" 외 {len(cands) - 8}쪽" if len(cands) > 8 else "")
+                                       + ". 이어지는 앞뒤 쪽도 확인하고 아래 표를 고치세요.")
+                        else:
+                            st.warning("이 샘플의 금액·일자·거래처와 맞는 페이지를 찾지 못했습니다. 아래 표에 페이지를 직접 적어 주세요.")
+                        if n_text < n_pages:
+                            st.caption(f"글자를 읽을 수 없는 스캔 페이지가 {n_pages - n_text}쪽 있습니다(전체 {n_pages}쪽) — 이 페이지는 자동으로 찾지 못합니다.")
+                        if used:
+                            st.caption("썸네일 괄호 안 = 이미 그 페이지를 증빙으로 쓴 다른 샘플")
+                    fk = f"{rk}|{fn}" + ("|묶음" if bundle else "")
+                    show_file(p, fk, n_pages, focus, marks)
+                    if bundle and not prev:
+                        init = [{"페이지": core.pages_label(d["pages"], 0), "증빙종류": d["type"]}
+                                for d in core.candidate_docs([h["page"] for h in cands], pdf_page_texts(str(p), mt), rules)]
+                        how = "후보 페이지로 채움" if cands else "페이지를 직접 적으세요"
+                    elif prev:
                         init = [{"페이지": d["pages"], "증빙종류": d["type"]} for d in prev]
                         how = "저장된 구분"
                     else:
@@ -352,15 +401,16 @@ with right:
                         how = (f"자동 추정(글자 있는 페이지 {n_text}/{n_pages}쪽, 나머지는 파일명 기준)"
                                if p.suffix.lower() in core.PDF_EXT else "자동 추정(파일명 기준)")
                     st.markdown(f"**이 파일의 증빙 구분** <span style='color:#888;font-size:.8rem'>— {how}. "
-                                f"한 PDF에 여러 증빙이 있으면 줄을 추가해 페이지를 나누세요(예: 1 / 2-3 / 4-6, 빈칸=전체).</span>",
+                                f"한 PDF에 여러 증빙이 있으면 줄을 추가해 페이지를 나누세요(예: 1 / 2-3 / 4-6, {'페이지 필수' if bundle else '빈칸=전체'}).</span>",
                                 unsafe_allow_html=True)
                     ed = st.data_editor(
                         pd.DataFrame(init, columns=["페이지", "증빙종류"]), num_rows="dynamic", hide_index=True,
-                        key=f"split_{rk}|{fn}",
+                        key=f"split_{fk}",
                         column_config={
                             "페이지": st.column_config.TextColumn("페이지", help="예: 1-2,4 / 빈칸=전체", width="small"),
                             "증빙종류": st.column_config.SelectboxColumn("증빙종류", options=type_names, width="medium"),
                         })
+                    n_docs = len(docs)
                     for _, r in ed.iterrows():
                         pg, ty = core._norm(r.get("페이지")), core._norm(r.get("증빙종류"))
                         if pg in ("None", "nan"):
@@ -369,8 +419,12 @@ with right:
                             ty = ""
                         if not pg and not ty and len(ed) > 1:
                             continue
+                        if bundle and not core.parse_pages(pg or "-", n_pages):
+                            continue   # 묶음 PDF는 페이지 없는 줄을 전체로 보지 않는다
                         docs.append({"file": fn, "pages": core.pages_label(core.parse_pages(pg, n_pages), n_pages),
                                      "type": ty})
+                    if bundle and len(docs) == n_docs:
+                        need_pages.append(p.name)
 
 # ── 증빙별 확인표 ────────────────────────────────────────────────────────────
 st.divider()
@@ -428,7 +482,9 @@ def judge(result):
     st.rerun()
 
 
-if ss.get("confirm") == rk:
+if need_pages:
+    st.warning(f"묶음 PDF에서 이 샘플의 페이지를 정해야 적정으로 판정할 수 있습니다: {', '.join(need_pages)}")
+if ss.get("confirm") == rk and not need_pages:
     st.warning(f"필수 증빙이 빠져 있습니다: {', '.join(missing)}. 그래도 적정으로 판정할까요? "
                f"(누락 내용은 예외사항에 함께 기록됩니다)")
     cc = st.columns([1, 1, 4])
@@ -439,7 +495,7 @@ if ss.get("confirm") == rk:
         st.rerun()
 else:
     b = st.columns([1, 1, 1, 3])
-    if b[0].button("✅ 적정", type="primary", width="stretch"):
+    if b[0].button("✅ 적정", type="primary", width="stretch", disabled=bool(need_pages)):
         if missing:
             ss.confirm = rk
             st.rerun()
