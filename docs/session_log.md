@@ -4496,3 +4496,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 2. config/holidays.xlsx(설·추석·대체공휴일) 작성
 
 ---
+
+## 2026-12-22 16:30
+
+**완료 작업**: brantree 당기 자료 로딩 점검 — 계정별원장(단일시트·계정코드/계정명 형식) 읽기를 엔진에 추가, 분개장 세목을 원장 상위계정으로 묶는 상위계정명 전처리 추가. 4번 TB_TO_GL_TEST 61개 계정 차이 0. sejoong 15번 모집단 없음 원인 = task_list 종료일 2016-12-31 오입력(미수정).
+**변경 파일**: journal_analyzer/main_analyzer.py, journal_analyzer/brantree/preprocess.py (데이터: brantree/data/current 분개장 .xls → .xlsx 사본 생성, 커밋 안 함)
+**미해결 이슈**: brantree [10100]현금 252,618원이 분개장에만 있고 원장에 없음(원장 내려받을 때 누락 여부 확인 필요). sejoong 15_감사샘플링 종료일 수정 대기.
+**다음 할 일**:
+1. brantree 전체 메뉴 실행 후 결과 확인
+2. sejoong 15번 종료일 2026-12-31로 수정 후 재실행
+3. brantree 현금 계정 원장 확보 여부 확인
+
+---
