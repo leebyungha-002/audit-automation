@@ -550,6 +550,12 @@ def find_sample_pages(facts, values, used=()):
     return [h for h in hits if h["page"] not in used] or hits
 
 
+def autofill_pages(hits):
+    """구분표에 자동으로 채울 후보. 거래처·일자만 맞는 페이지가 여럿이면 다른 샘플 증빙일 수 있어 채우지 않는다."""
+    strong = any(w in h["why"] for h in hits for w in ("샘플·전표번호", "금액", "부가세 포함 금액"))
+    return [h["page"] for h in hits] if strong or len(hits) == 1 else []
+
+
 def used_pages(progress, file, n_pages, skip):
     """같은 파일에서 다른 샘플에 이미 지정한 페이지 → {페이지: [샘플]}. skip=(시트, 엑셀행)은 현재 샘플."""
     out = {}

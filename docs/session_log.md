@@ -4556,3 +4556,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. brantree task_list settings 정리, sejoong 15번 종료일 수정
 
 ---
+
+## 2026-12-22 23:01
+
+**완료 작업**: 증빙 대사 앱 — 묶음 PDF의 스캔 페이지를 윈도우 내장 한국어 OCR(PC 내부 처리)로 읽어 샘플별 페이지 후보 찾기. 결과는 output/ocr_cache에 보관(재인식 없음), 금액 미확인 후보가 여럿이면 표를 자동으로 채우지 않음. kindustnc 판관비 묶음 24쪽 시험: 14건 중 10건 자동 채움(모두 정답), 2건 후보만 표시, 2건 못 찾음. 첫 인식 약 30초.
+**변경 파일**: workpaper_tools/sample_evidence_reviewer/ocr.py(신규), app.py, reviewer_core.py, README.md
+**미해결 이슈**: OCR 오인식 가능 — 후보 찾기에만 사용. 미니PC는 winrt 패키지·한국어 OCR 설치 여부 확인 필요(없으면 OCR만 꺼지고 앱은 동작).
+**다음 할 일**:
+1. 실제 묶음 PDF로 blue sky 실사용 피드백
+2. kindustnc 판정 가져오기 후 비품·기타보증금 검토
+3. brantree task_list settings 정리, sejoong 15번 종료일 수정
+
+---

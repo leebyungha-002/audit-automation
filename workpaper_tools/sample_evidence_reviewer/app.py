@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ocr  # noqa: E402
 import reviewer_core as core  # noqa: E402
 
 st.set_page_config(page_title="감사 샘플 증빙 대사", page_icon="📋", layout="wide")
@@ -64,9 +65,24 @@ def read_table(path, mtime):
     return pd.read_excel(p, sheet_name=None, header=None, dtype=str)
 
 
-@st.cache_data(show_spinner=False, max_entries=32)
-def pdf_page_facts(path, mtime):
-    return core.page_facts(pdf_page_texts(path, mtime))
+@st.cache_resource(show_spinner=False)
+def ocr_available():
+    return ocr.available()
+
+
+def bundle_texts(path, mtime, use_ocr):
+    """묶음 PDF의 페이지별 글자 → (글자, 인식 실패 쪽). 스캔 페이지는 윈도우 글자 인식으로 채운다."""
+    texts = pdf_page_texts(path, mtime)
+    if not use_ocr or all(t.strip() for t in texts):
+        return texts, []
+    memo = ss.setdefault("ocr_texts", {})
+    if (path, mtime) not in memo:
+        bar = st.progress(0.0, text="스캔 페이지 글자를 읽는 중입니다(처음 한 번만)…")
+        memo[(path, mtime)] = ocr.fill_texts(
+            path, texts, core.OUTPUT_DIR / "ocr_cache",
+            lambda n, total: bar.progress(n / total, text=f"스캔 페이지 글자를 읽는 중입니다(처음 한 번만)… {n}/{total}쪽"))
+        bar.empty()
+    return memo[(path, mtime)]
 
 
 def file_info(path: Path, rules):
@@ -172,6 +188,10 @@ with st.sidebar:
     reviewer = st.text_input("확인자", value=settings.get("reviewer", ""))
     doc_sheet = st.checkbox("'증빙별확인' 시트도 따로 만들기", value=settings.get("doc_sheet", False),
                             help="끄면 확인한 증빙은 판관비·운반비 등 각 샘플 시트 오른쪽 열에만 적습니다.")
+    has_ocr = ocr_available()
+    use_ocr = st.checkbox("묶음 PDF의 스캔 페이지 글자 인식", value=settings.get("use_ocr", True) and has_ocr, disabled=not has_ocr,
+                          help="윈도우 내장 글자 인식으로 이 PC 안에서만 처리합니다. 페이지를 찾는 데만 쓰고 금액 대사에는 쓰지 않습니다."
+                          if has_ocr else "이 PC에는 윈도우 한국어 글자 인식(또는 winrt 패키지)이 없습니다.")
 
 if not sample_path or not sample_path.exists():
     st.title("📋 감사 샘플 증빙 대사")
@@ -189,7 +209,8 @@ if not sample_path or not sample_path.exists():
     st.stop()
 
 core.save_settings(**{"sample_file" + sfx: str(sample_path), "evidence_folder" + sfx: ev_folder,
-                      "reviewer": reviewer, "doc_sheet": doc_sheet})
+                      "reviewer": reviewer, "doc_sheet": doc_sheet,
+                      **({"use_ocr": use_ocr} if has_ocr else {})})
 
 # ── 파일 열기 (파일이 바뀔 때만) ────────────────────────────────────────────
 out_xlsx, out_json = core.output_paths(sample_path)
@@ -371,7 +392,9 @@ with right:
                                                   "PDF 전체가 이 샘플의 증빙이면 끄세요.")
                     if bundle:
                         mt = p.stat().st_mtime
-                        cands = core.find_sample_pages(pdf_page_facts(str(p), mt), row["values"], used)
+                        b_texts, ocr_failed = bundle_texts(str(p), mt, use_ocr)
+                        cands = core.find_sample_pages(core.page_facts(b_texts), row["values"], used)
+                        fill = core.autofill_pages(cands)
                         marks = {pg: f" ({', '.join(who)})" for pg, who in used.items()}
                         for h in cands:
                             marks[h["page"]] = " ★" + marks.get(h["page"], "")
@@ -380,19 +403,26 @@ with right:
                         if cands:
                             st.success("후보 페이지(★): " + " / ".join(f"p.{h['page']} — {'·'.join(h['why'])} 일치" for h in cands[:8])
                                        + (f" 외 {len(cands) - 8}쪽" if len(cands) > 8 else "")
-                                       + ". 이어지는 앞뒤 쪽도 확인하고 아래 표를 고치세요.")
+                                       + (". 이어지는 앞뒤 쪽도 확인하고 아래 표를 고치세요." if fill else
+                                          ". 금액은 확인되지 않아 표를 채우지 않았습니다. 맞는 쪽을 보고 페이지를 직접 적어 주세요."))
                         else:
                             st.warning("이 샘플의 금액·일자·거래처와 맞는 페이지를 찾지 못했습니다. 아래 표에 페이지를 직접 적어 주세요.")
                         if n_text < n_pages:
-                            st.caption(f"글자를 읽을 수 없는 스캔 페이지가 {n_pages - n_text}쪽 있습니다(전체 {n_pages}쪽) — 이 페이지는 자동으로 찾지 못합니다.")
+                            blank = [i for i, t in enumerate(b_texts, 1) if not t.strip()]
+                            if use_ocr:
+                                st.caption(f"스캔 {n_pages - n_text}쪽은 글자 인식으로 찾았습니다 — 잘못 읽을 수 있으니 금액은 증빙에서 직접 확인하세요."
+                                           + (f" 읽지 못한 쪽: {core.pages_label(blank, 0)}" if blank else "")
+                                           + (f" (인식 오류: {core.pages_label(ocr_failed, 0)})" if ocr_failed else ""))
+                            else:
+                                st.caption(f"글자를 읽을 수 없는 스캔 페이지가 {n_pages - n_text}쪽 있습니다(전체 {n_pages}쪽) — 이 페이지는 자동으로 찾지 못합니다.")
                         if used:
                             st.caption("썸네일 괄호 안 = 이미 그 페이지를 증빙으로 쓴 다른 샘플")
                     fk = f"{rk}|{fn}" + ("|묶음" if bundle else "")
                     show_file(p, fk, n_pages, focus, marks)
                     if bundle and not prev:
                         init = [{"페이지": core.pages_label(d["pages"], 0), "증빙종류": d["type"]}
-                                for d in core.candidate_docs([h["page"] for h in cands], pdf_page_texts(str(p), mt), rules)]
-                        how = "후보 페이지로 채움" if cands else "페이지를 직접 적으세요"
+                                for d in core.candidate_docs(fill, b_texts, rules)]
+                        how = "후보 페이지로 채움" if fill else "페이지를 직접 적으세요"
                     elif prev:
                         init = [{"페이지": d["pages"], "증빙종류": d["type"]} for d in prev]
                         how = "저장된 구분"
