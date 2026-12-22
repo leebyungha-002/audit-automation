@@ -62,8 +62,33 @@ def _add_tb_parent(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _align_current_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """26년 당기 분개장(.xls 내려받기) 열 이름을 전기 CSV 형식에 맞춘다 (2026-12-22).
+
+    당기: 일자/전표번호/구분/계정과목/차변/대변/적요/코드(거래처)/거래처명/번호/코드/PJT명
+    전기: 전표번호/계정과목/차변/대변/적요/거래처코드/거래처명/전표일자/번호/코드
+    그대로 합치면 '일자'와 '전표일자'가 따로 생겨 당기 행의 전표일자가 비고,
+    월별·총계정원장 등 날짜 기준 분석이 당기를 0건으로 처리했다.
+    """
+    if '일자' not in df.columns:
+        return df
+    df = df.copy()
+    cur = df['일자'].notna()
+    if '전표일자' not in df.columns:
+        df['전표일자'] = None
+    df.loc[cur, '전표일자'] = df.loc[cur, '일자']
+    if '코드' in df.columns:                    # 당기 첫 번째 '코드' = 거래처코드
+        if '거래처코드' not in df.columns:
+            df['거래처코드'] = None
+        df.loc[cur, '거래처코드'] = df.loc[cur, '코드']
+        df.loc[cur, '코드'] = df.loc[cur, '코드.1'] if '코드.1' in df.columns else None
+    df = df.drop(columns=[c for c in ('일자', '코드.1') if c in df.columns])
+    print(f'  [brantree 전처리] 당기 열 이름 정렬: 일자→전표일자, 코드→거래처코드 ({int(cur.sum()):,}행)')
+    return df
+
+
 def preprocess(df: pd.DataFrame) -> pd.DataFrame:
-    return _add_tb_parent(_drop_total_rows(df))
+    return _add_tb_parent(_drop_total_rows(_align_current_columns(df)))
 
 
 def _drop_total_rows(df: pd.DataFrame) -> pd.DataFrame:
