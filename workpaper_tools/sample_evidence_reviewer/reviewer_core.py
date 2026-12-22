@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 import openpyxl
+from openpyxl.styles import Alignment
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = BASE_DIR.parent.parent
@@ -36,6 +37,8 @@ HEADER_HINTS = KEY_PRIORITY + ("전표일자", "거래처", "금액")
 EVID15_COLS = ("증빙종류", "증빙확인(O/X)", "승인확인(O/X)", "예외사항", "확인자")
 # 그 외 샘플 목록에는 끝에 이 열을 붙인다
 GENERIC_COLS = ("감사결과", "대사항목", "감사메모", "증빙종류", "승인확인", "증빙파일", "확인자")
+# 샘플 시트(판관비·운반비 등)에 직접 적는 증빙 내역 열 — 표 오른쪽에 덧붙인다
+DETAIL_COLS = ("증빙파일", "확인한 항목", "미확인 항목", "증빙 메모")
 
 CHECK_ITEMS = ("금액 일치", "일자 일치", "거래처명 일치", "적요/품명 일치")
 RESULTS = ("적정", "부적정", "보류")
@@ -495,13 +498,38 @@ def exception_note(entry):
     return " ".join(parts + ([note] if note else []))
 
 
+def entry_docs(entry):
+    """판정의 증빙 묶음 목록. 증빙별 확인표 이전(2026-12-02) 형식(files·checks)도 같은 모양으로 바꾼다."""
+    if entry.get("docs"):
+        return entry["docs"]
+    checks = entry.get("checks") or {}
+    return [{"file": f, "pages": "", "type": entry.get("evidence_type", ""),
+             "checked": [k for k, v in checks.items() if v], "unchecked": [k for k, v in checks.items() if not v],
+             "note": ""} for f in entry.get("files") or []]
+
+
+def detail_values(docs):
+    """증빙 묶음 → 샘플 시트에 적을 문구. 증빙이 여러 개면 번호를 붙여 줄을 나눈다."""
+    def lines(texts):
+        if len(texts) <= 1:
+            return texts[0] if texts else ""
+        return "\n".join(f"{i}) {t}" for i, t in enumerate(texts, 1) if t)
+    return {
+        "증빙파일": lines([re.split(r"[\\/]", d.get("file", ""))[-1] + (f" (p.{d['pages']})" if d.get("pages") else "")
+                       for d in docs]),
+        "확인한 항목": lines([", ".join(d.get("checked", [])) for d in docs]),
+        "미확인 항목": lines([", ".join(d.get("unchecked", [])) for d in docs]),
+        "증빙 메모": lines([d.get("note", "") for d in docs]),
+    }
+
+
 def write_judgment(wb, sheet, info, excel_row, entry):
     """판정 1건을 결과 엑셀 해당 행에 기입. 서식은 건드리지 않고 값만 넣는다."""
     ws = wb[sheet]
     hr = info["header_row"]
     result = entry.get("result", "")
     approval = "O" if entry.get("approval") else ""
-    docs = entry.get("docs", [])
+    docs = entry_docs(entry)
     types_txt = ", ".join(doc_summary(d) for d in docs)
     if info["mode"] == "15번":
         mark = {"적정": "O", "부적정": "X"}.get(result, result)
@@ -511,22 +539,102 @@ def write_judgment(wb, sheet, info, excel_row, entry):
         checked = "; ".join(f"{d.get('type') or ETC_TYPE}: {', '.join(d['checked'])}"
                             for d in docs if d.get("checked"))
         values = {"감사결과": result, "대사항목": checked, "감사메모": exception_note(entry),
-                  "증빙종류": types_txt, "승인확인": approval,
-                  "증빙파일": ", ".join(dict.fromkeys(d["file"] for d in docs)), "확인자": entry.get("reviewer", "")}
+                  "증빙종류": types_txt, "승인확인": approval, "확인자": entry.get("reviewer", "")}
+    values.update(detail_values(docs))
     for name, val in values.items():
         c = _col_index(ws, hr, name)
-        if c is None:   # 일반 목록: 오른쪽 끝에 열 추가 (머리글 서식은 마지막 머리글 칸을 따름)
+        if c is None:   # 오른쪽 끝에 열 추가 (머리글 서식은 마지막 머리글 칸을 따름)
             c = ws.max_column + 1
+            if name == DETAIL_COLS[0] and ws.max_column > len(info["headers"]) and info["mode"] == "15번":
+                c += 1   # 오른쪽 보조표가 있는 시트는 한 칸 띄워 그 뒤에
             ref = ws.cell(hr, len(info["headers"]))
             cell = ws.cell(hr, c, name)
             if ref.has_style:
                 cell._style = ref._style
-        ws.cell(excel_row, c).value = val if val != "" else None
+            if name in DETAIL_COLS:
+                ws.column_dimensions[openpyxl.utils.get_column_letter(c)].width = 40 if name != "미확인 항목" else 30
+        cell = ws.cell(excel_row, c)
+        cell.value = val if val != "" else None
+        if name in DETAIL_COLS:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+
+def rewrite_all(wb, progress, sheets, with_doc_sheet=False):
+    """저장된 판정 전체를 결과 엑셀에 다시 기입한다 (예전 형식 결과에 증빙 내역 열을 채울 때도 사용)."""
+    for sheet, info in sheets.items():
+        for erow, entry in progress.get(sheet, {}).items():
+            write_judgment(wb, sheet, info, int(erow), entry)
+    update_doc_sheet(wb, progress, list(sheets), with_doc_sheet)
+
+
+# ── 같은 회사의 다른 검토결과에서 판정 가져오기 ───────────────────────────────
+_ID_COLS = ("전표일자", "전표번호", "계정명", "거래처명", "적요", "차변", "대변", "샘플금액")
+
+
+def _sample_ids(info):
+    """샘플 행 → 식별값. 같은 내용의 행이 둘 이상이면 No까지 붙여 구분한다."""
+    ids = {str(r["excel_row"]): tuple(_norm(r["values"].get(c)) for c in _ID_COLS) for r in info["rows"]}
+    nos = {str(r["excel_row"]): _norm(r["values"].get("No")) for r in info["rows"]}
+    vals = list(ids.values())
+    return {k: (v if vals.count(v) == 1 else v + (nos[k],)) for k, v in ids.items() if v[1]}   # 전표번호 없으면 제외
+
+
+def find_importable(src, out_json, progress, sheets):
+    """같은 회사의 다른 검토결과(통합 파일·15번 단독 파일·_이전_ 보관본)에서 아직 판정하지 않은 같은 샘플의 판정.
+
+    시트명과 전표 내용(일자·번호·계정·거래처·적요·금액)이 모두 같은 행만 대상. → {시트: {엑셀행: 판정}}
+    같은 샘플이 여러 결과에 있으면 판정시각이 가장 늦은 것을 쓴다.
+    """
+    src, out_json = Path(src), Path(out_json)
+    try:
+        rel = src.relative_to(ROOT)
+    except ValueError:
+        return {}
+    if rel.parts[0] != "journal_analyzer":
+        return {}
+    todo = {}
+    for s, info in sheets.items():
+        ids = {v: k for k, v in _sample_ids(info).items() if k not in progress.get(s, {})}
+        if ids:
+            todo[s] = ids
+    found = {}
+    co = rel.parts[1]
+    for js in sorted(out_json.parent.glob("*.json")):
+        xl = js.with_name(js.stem + ".xlsx")
+        if js == out_json or not js.name.startswith((f"{co}_15_", f"{co}_분석결과_")) or not xl.exists():
+            continue
+        other = load_progress(js)
+        if not any(other.get(s) for s in todo):
+            continue
+        try:
+            wb = openpyxl.load_workbook(xl, data_only=True)
+        except Exception:
+            continue
+        for s, ids in todo.items():
+            if not other.get(s) or s not in wb.sheetnames:
+                continue
+            for erow, sid in _sample_ids(read_sheet(wb[s])).items():
+                e = other[s].get(erow)
+                if not e or sid not in ids:
+                    continue
+                cur = found.setdefault(s, {}).get(ids[sid])
+                if cur is None or e.get("time", "") > cur.get("time", ""):
+                    found[s][ids[sid]] = {**e, "imported_from": js.name}
+        wb.close()
+    return {s: v for s, v in found.items() if v}
 
 
 DOC_SHEET = "증빙별확인"
 _DOC_HEADERS = ["시트", "No", "샘플", "계정", "판정", "증빙파일", "페이지", "증빙종류",
                 "확인한 항목", "미확인 항목", "증빙 메모", "필수증빙 누락", "확인자", "판정시각"]
+
+
+def update_doc_sheet(wb, progress, sheet_order, enabled):
+    """'증빙별확인' 시트는 선택했을 때만 만든다. 끄면 결과 엑셀에서 뺀다(내용은 샘플 시트와 .json에 있음)."""
+    if enabled:
+        write_doc_sheet(wb, progress, sheet_order)
+    elif DOC_SHEET in wb.sheetnames:
+        wb.remove(wb[DOC_SHEET])
 
 
 def write_doc_sheet(wb, progress, sheet_order):
@@ -543,7 +651,7 @@ def write_doc_sheet(wb, progress, sheet_order):
         entries = progress.get(sheet, {})
         for erow in sorted(entries, key=lambda k: int(k)):
             e = entries[erow]
-            docs = e.get("docs") or [{}]
+            docs = entry_docs(e) or [{}]
             for d in docs:
                 ws.append([sheet.replace(SAMPLING_PREFIX + "_", ""), e.get("no"), e.get("key"), e.get("account"),
                            e.get("result"), d.get("file"), d.get("pages") or "전체", d.get("type"),

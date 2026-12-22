@@ -145,7 +145,8 @@ with st.sidebar:
     if company and not any(p.parent.parent.name == company for p in files):
         st.warning(f"{company}의 15번 감사샘플링 결과가 없습니다. journal_analyzer에서 15번을 먼저 실행하거나 직접 경로를 입력하세요.")
     choice = st.selectbox("샘플 목록 엑셀", opts, index=default_idx,
-                          help="선택한 회사의 15번 감사샘플링 결과와 input/ 폴더 엑셀이 표시됩니다.")
+                          help="선택한 회사의 15번 감사샘플링 결과와 input/ 폴더 엑셀이 표시됩니다. "
+                               "한 파일만 골라 아래 '시트'를 바꿔 가며 검토하면 결과가 엑셀 하나에 모입니다.")
     if choice == opts[0]:
         manual = st.text_input("샘플 목록 엑셀 전체 경로", value=last if last and Path(last) not in files else "")
         sample_path = Path(manual.strip().strip('"')) if manual.strip() else None
@@ -155,6 +156,8 @@ with st.sidebar:
     ev_folder = st.text_input("증빙 폴더 경로 (하위 폴더 포함)", value=settings.get("evidence_folder" + sfx, ""))
     ev_folder = ev_folder.strip().strip('"')
     reviewer = st.text_input("확인자", value=settings.get("reviewer", ""))
+    doc_sheet = st.checkbox("'증빙별확인' 시트도 따로 만들기", value=settings.get("doc_sheet", False),
+                            help="끄면 확인한 증빙은 판관비·운반비 등 각 샘플 시트 오른쪽 열에만 적습니다.")
 
 if not sample_path or not sample_path.exists():
     st.title("📋 감사 샘플 증빙 대사")
@@ -172,7 +175,7 @@ if not sample_path or not sample_path.exists():
     st.stop()
 
 core.save_settings(**{"sample_file" + sfx: str(sample_path), "evidence_folder" + sfx: ev_folder,
-                      "reviewer": reviewer})
+                      "reviewer": reviewer, "doc_sheet": doc_sheet})
 
 # ── 파일 열기 (파일이 바뀔 때만) ────────────────────────────────────────────
 out_xlsx, out_json = core.output_paths(sample_path)
@@ -191,6 +194,13 @@ if ss.get("src") != str(sample_path):
     ss.src = str(sample_path)
     ss.pos = {}
     ss.save_error = None
+    ss.doc_sheet = None      # 아래에서 저장된 판정을 결과 엑셀에 다시 기입
+    ss.importable = core.find_importable(sample_path, out_json, ss.progress, ss.sheets)
+
+if ss.get("doc_sheet") != doc_sheet:
+    core.rewrite_all(ss.out_wb, ss.progress, ss.sheets, doc_sheet)
+    ss.save_error = core.save_workbook(ss.out_wb, out_xlsx)
+    ss.doc_sheet = doc_sheet
 
 sheets = ss.sheets
 sheet_names = [s for s in sheets if sheets[s]["rows"]]
@@ -233,6 +243,23 @@ with st.sidebar:
         st.warning(ss.save_error)
 if ss.get("notice"):
     st.info(ss.notice)
+
+# 같은 회사의 다른 파일(통합/15번 단독)에서 이미 한 판정 — 그 뒤 여기서 판정한 샘플은 제외
+importable = {s: {k: e for k, e in v.items() if k not in ss.progress.get(s, {})}
+              for s, v in (ss.get("importable") or {}).items()}
+n_imp = sum(len(v) for v in importable.values())
+if n_imp:
+    detail = ", ".join(f"{s.replace(core.SAMPLING_PREFIX + '_', '')} {len(v)}건" for s, v in importable.items() if v)
+    ic = st.columns([4, 1])
+    ic[0].info(f"같은 회사의 다른 검토결과에 같은 샘플의 판정이 있습니다: {detail}. "
+               f"가져오면 이 파일 하나로 합쳐집니다(이미 판정한 샘플은 바꾸지 않음).")
+    if ic[1].button(f"판정 {n_imp}건 가져오기", type="primary", width="stretch"):
+        for s, v in importable.items():
+            ss.progress.setdefault(s, {}).update(v)
+        core.save_progress(out_json, ss.progress)
+        core.rewrite_all(ss.out_wb, ss.progress, sheets, doc_sheet)
+        ss.save_error = core.save_workbook(ss.out_wb, out_xlsx)
+        st.rerun()
 
 
 def go(i):
@@ -280,7 +307,7 @@ with left:
         st.markdown(f'현재 판정: <span class="badge b-{saved["result"]}">{saved["result"]}</span>'
                     f' <span style="color:#888;font-size:.8rem">{saved.get("time", "")}</span>',
                     unsafe_allow_html=True)
-    skip = set(core.EVID15_COLS) | set(core.GENERIC_COLS) | {key_col}
+    skip = set(core.EVID15_COLS) | set(core.GENERIC_COLS) | set(core.DETAIL_COLS) | {key_col}
     for k, v in row["values"].items():
         if k in skip:
             continue
@@ -393,7 +420,7 @@ def judge(result):
     prog[erow] = entry
     core.save_progress(out_json, ss.progress)
     core.write_judgment(ss.out_wb, sheet, info, int(erow), entry)
-    core.write_doc_sheet(ss.out_wb, ss.progress, list(sheets))
+    core.update_doc_sheet(ss.out_wb, ss.progress, list(sheets), doc_sheet)
     ss.save_error = core.save_workbook(ss.out_wb, out_xlsx)
     ss.confirm = None
     after = [i for i, r in enumerate(rows) if str(r["excel_row"]) not in prog]
