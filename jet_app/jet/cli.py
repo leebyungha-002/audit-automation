@@ -31,6 +31,13 @@ def prepare(company: str, root: str = None) -> dict:
     if missing:
         raise LoadError(f'필수 열 없음: {", ".join(missing)} — 회사 전처리 결과를 확인하세요')
     lines, norm_report = normalize(raw, meta)
+    if lines.empty:
+        # 0건이면 계정표가 열 없이 만들어져 KeyError('계정코드')로 죽었다(brantree 2026-12-22,
+        # 당기 전표일자가 비어 전부 '일자 없음'으로 제외됨) — 원인이 보이게 막는다.
+        drop = ', '.join(f'{k} {v:,}' for k, v in norm_report.items()
+                         if str(k).startswith('제외') and v)
+        raise LoadError(f'표준 라인 0건 — 당기 분개장 행이 모두 제외됨({drop or "원본 0행"}). '
+                        f'회사 전처리의 전표일자·전표번호 열을 확인하세요')
     prof = profile.load(company)
     accounts = account_table(lines, prof['group_overrides'])
     lines = attach_groups(lines, accounts)
