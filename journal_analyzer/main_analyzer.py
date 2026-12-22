@@ -1096,9 +1096,46 @@ def _iter_daesun_style_ledger_accounts(ws):
     if current_name is not None:
         yield current_name, current_records
 
+# brantree 계열: 시트 1개에 '계정코드'/'계정명' 헤더로 여러 계정이 행 단위로 나열됨
+# (2026-12-22 확인). 열: 계정코드/계정명/날짜/적요란/코드/거래처명/사업자번호/차변/대변/잔액.
+# 계정 구분은 계정코드 값이 바뀌는 지점, 기초잔액 행은 적요란 '[ 전 기 이 월 ]'.
+# 잔액은 일자 마지막 행에만 표시된다. 같은 계정명이 여러 코드에 쓰이므로
+# (대손충당금 10900/12100/13200 등) 계정명은 분개장과 같은 '[코드]계정명' 형식으로 낸다.
+def _iter_brantree_style_ledger_accounts(ws, header):
+    """brantree 계열 시트에서 계정별로 ('[코드]계정명', records) 를 순서대로 만들어 낸다."""
+    hdr = [str(h).strip() if h is not None else '' for h in header]
+    i_code, i_name, i_desc = hdr.index('계정코드'), hdr.index('계정명'), hdr.index('적요란')
+    i_dr, i_cr, i_bal = hdr.index('차변'), hdr.index('대변'), hdr.index('잔액')
+    need = max(i_code, i_name, i_desc, i_dr, i_cr, i_bal) + 1
+    current_code, current_name, current_records = None, None, []
+
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if row is None or len(row) < need:
+            continue
+        code = str(row[i_code]).strip() if row[i_code] is not None else ''
+        if not code or code == '계정코드':      # 빈 행 또는 재삽입된 헤더 행
+            continue
+        if code != current_code:
+            if current_name is not None:
+                yield current_name, current_records
+            name = str(row[i_name]).strip() if row[i_name] is not None else ''
+            current_code, current_name, current_records = code, f'[{code}]{name}', []
+
+        text = _clean_ledger_text(row[i_desc])
+        if text in _LEDGER_SKIP_KEYWORDS:
+            continue
+        debit  = float(row[i_dr]) if row[i_dr] else 0.0
+        credit = float(row[i_cr]) if row[i_cr] else 0.0
+        kind = 'open' if any(k in text for k in _LEDGER_OPEN_KEYWORDS) else 'txn'
+        current_records.append((kind, debit, credit, row[i_bal]))
+
+    if current_name is not None:
+        yield current_name, current_records
+
 def _build_ledger_balance_table(ledger_path: str) -> pd.DataFrame:
     """
-    계정별원장 파일 1개를 읽어 계정별 기초/기말잔액표를 만든다. 세 형식을 자동 감지한다:
+    계정별원장 파일 1개를 읽어 계정별 기초/기말잔액표를 만든다. 네 형식을 자동 감지한다:
+      - brantree 계열: 시트 1개에 '계정코드'/'계정명' 헤더로 여러 계정이 나열됨
       - 더존 계열: 시트 1개 = 계정 1개, 시트명 '0_계정명(코드)'
       - sejoong 계열: 시트 1개에 '계정과목'/'계정과목명' 헤더로 여러 계정이 나열됨
       - daesun 계열: 시트 1개에 '계정명'/'회계일자' 헤더로 여러 계정이 나열됨
@@ -1111,9 +1148,20 @@ def _build_ledger_balance_table(ledger_path: str) -> pd.DataFrame:
                              and header[0] == '계정과목' and header[1] == '계정과목명')
         is_daesun_style = (len(wb.sheetnames) == 1 and len(header) >= 2
                            and header[0] == '계정명' and header[1] == '회계일자')
+        is_brantree_style = (len(wb.sheetnames) == 1 and len(header) >= 2
+                             and header[0] == '계정코드' and header[1] == '계정명')
 
         rows = []
-        if is_daesun_style:
+        if is_brantree_style:
+            print(f'  [계정별원장] brantree 계열 형식(단일 시트·계정코드/계정명) 감지: '
+                  f'{os.path.basename(ledger_path)}')
+            for acct_name, records in _iter_brantree_style_ledger_accounts(first_ws, header):
+                result = _compute_ledger_balance(records)
+                if result is None:
+                    continue
+                result['구분'] = _refine_ledger_gubun(acct_name, result['구분'])
+                rows.append({'계정명': acct_name, **result})
+        elif is_daesun_style:
             print(f'  [계정별원장] daesun 계열 형식(단일 시트·계정명/회계일자) 감지: '
                   f'{os.path.basename(ledger_path)}')
             for acct_name, records in _iter_daesun_style_ledger_accounts(first_ws):
