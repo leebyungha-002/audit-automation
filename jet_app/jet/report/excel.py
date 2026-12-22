@@ -137,7 +137,7 @@ def _write_by_scenario(xw, b, by_sid, v, ln_first):
     ws.autofilter(0, 0, max(len(show), 1), len(show.columns) - 1)
 
 
-def write_report(path, company, ctx, res, results, grades, vouchers, answers, exclude_note=''):
+def write_report(path, company, ctx, res, results, grades, vouchers, answers, exclude_note='', floor_note=''):
     """res: cli.prepare() 결과. results: engine.run_all. grades: risk.pack_grades. vouchers: risk.score_vouchers."""
     lines, accounts, checks = res['lines'], res['accounts'], res['checks']
     per = checks['period']
@@ -147,6 +147,7 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
         sd, hits = r['def'], r['hits']
         scen.append({'ID': sd.id, '팩': sd.pack, '시나리오': sd.name, '구분': sd.tier, '결과': r['status'],
                      '전표 수': len(hits), '금액': float(ctx.vouchers.loc[hits.index, 'amount'].sum()) if len(hits) else 0.0,
+                     '하한 미만 제외': r.get('floor_excluded', 0),
                      '추출 조건': engine.cond_text(sd, params), '비고': r['note'], '추출 후 감사절차': sd.follow_up,
                      '기존ID': sd.old_id})
     scen = pd.DataFrame(scen)
@@ -183,11 +184,14 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
             ('결산일 적용', f'{ctx.period_end:%Y-%m-%d}'
                          + (' (분개장 마지막 달 말일 자동 설정)' if ctx.period_end == per['결산일(자동)'] else ' (사용자 지정)')),
             ('전체 중요성', f'{params["materiality"]:,.0f}원'),
-            ('추출 하한', f'{ctx.min_amount:,.0f}원 (전체 중요성 × {params["min_amount_ratio"]:.0%})'),
+            ('추출 하한', f'{ctx.min_amount:,.0f}원 (전체 중요성 × {params["min_amount_ratio"]:.0%})'
+                         + (' — 모든 시나리오에 적용(예외 제외)' if floor_note else ' — 일부 시나리오만 적용')),
             ('휴일 기준', holiday_note()),
             ('실행 일시', f'{datetime.now():%Y-%m-%d %H:%M}'),
             ('파라미터', '기본값은 기준서가 정한 값이 아니라 작성자의 실무 판단임 — 감사팀 검토 필요'),
         ]
+        if floor_note:
+            info.append(('하한 적용 범위', floor_note))
         if exclude_note:
             info.append(('실행 범위', exclude_note))
         for i, (k, v) in enumerate(info, start=2):
@@ -215,7 +219,9 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
         r = b.table(ws, r + 1, exc, widths=False)
         concl = (f'시나리오 {len(scen)}개 중 {n_run}개를 실행했고 {n_hit}개에서 전표 {len(vouchers):,}개(중복 제외)를 추출했다. '
                  f'자료 없음·해당계정 없음 {n_nodata}개와 범위 제외 {len(engine.EXCLUDED)}개는 필요 시 대체 절차를 문서화한다. '
-                 f'우선순위 점수 상위 {n_top}개 전표에 "우선검토"를 표시했으며, 추출전표 시트의 검토 결과 칸에 결론을 기록한다.')
+                 + (f'검토 물량을 줄이기 위해 추출 하한({ctx.min_amount:,.0f}원, 명백히 사소한 금액 수준)을 모든 시나리오에 적용했고, '
+                    f'성격이 위험 신호인 시나리오(A13, F·G팩)는 금액과 무관하게 추출했다. ' if floor_note else '')
+                 + f'우선순위 점수 상위 {n_top}개 전표에 "우선검토"를 표시했으며, 추출전표 시트의 검토 결과 칸에 결론을 기록한다.')
         ws.write(r, 0, '결론', b.bold)
         ws.merge_range(r + 1, 0, r + 4, 9, concl, b.wrap)
         for j, w in enumerate([12, 8, 24, 6, 12, 8, 16, 60, 30, 50, 12]):

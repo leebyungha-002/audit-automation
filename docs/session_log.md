@@ -4520,3 +4520,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. sejoong 15번 종료일 수정
 
 ---
+
+## 2026-12-22 17:25
+
+**완료 작업**: JET 추출 하한(중요성×5%) 모든 시나리오 일괄 적용(기본 켜짐, A13·F·G팩 예외) — graphy 3,937→693, ds-eco 593→189 전표. 요약에 시나리오별 '하한 미만 제외' 건수·적용 범위·결론 문구, 화면 체크박스, CLI --no-floor-all, 회귀는 하한 전 결과로 비교(일치).
+**변경 파일**: jet_app/jet/engine.py, jet_app/jet/pipeline.py, jet_app/jet/report/excel.py, jet_app/jet/cli.py, jet_app/app.py, jet_app/README.md, jet_app/tests/test_stage4_6.py
+**미해결 이슈**: 예외 범위(A13·F·G팩)가 실무상 적정한지 사용자 검토 필요.
+**다음 할 일**:
+1. graphy·ds-eco 하한 적용 결과 실사용 검토
+2. brantree task_list settings 기간·파라미터 정리
+3. sejoong 15번 종료일 수정
+
+---

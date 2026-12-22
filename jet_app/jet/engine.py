@@ -54,13 +54,49 @@ def run_all(ctx: Context, ids: list = None) -> list:
     return out
 
 
+# 추출 하한 일괄 적용(2026-12-22 blue sky 결정): 하한이 없던 시나리오에도 전표금액 ≥ 추출 하한
+# (전체 중요성 × 추출 하한 비율)을 적용해 검토 물량을 줄인다. 아래는 금액이 아니라 성격이 위험 신호라
+# 예외로 금액과 무관하게 추출한다 — A13은 전결한도 바로 아래 금액을 찾는 시나리오라 하한을 걸면 0건.
+FLOOR_EXEMPT_PACKS = {'F': '특수관계자·임원 거래', 'G': '급여·접대비·환금성 물품'}
+FLOOR_EXEMPT_IDS = {'A13': '전결한도 직하 금액(하한보다 작은 금액이 대상)'}
+
+
+def floor_exempt_reason(sd) -> str:
+    if sd.id in FLOOR_EXEMPT_IDS:
+        return FLOOR_EXEMPT_IDS[sd.id]
+    return FLOOR_EXEMPT_PACKS.get(sd.pack, '')
+
+
+def apply_floor_all(ctx: Context, results: list) -> int:
+    """하한 미만 전표를 결과에서 뺀다. 원래 결과는 r['hits_before_floor']에 남긴다(회귀 비교용).
+    시나리오마다 r['floor_excluded'](뺀 전표 수)를 기록하고, 뺀 전표 수 합계를 돌려준다."""
+    amt = ctx.vouchers['amount']
+    total = 0
+    for r in results:
+        r['hits_before_floor'] = r['hits']
+        r['floor_excluded'] = 0
+        if not len(r['hits']) or floor_exempt_reason(r['def']):
+            continue
+        keep = amt.reindex(r['hits'].index).fillna(0) >= ctx.min_amount
+        n = int((~keep).sum())
+        if not n:
+            continue
+        r['hits'] = r['hits'][keep.values]
+        r['floor_excluded'] = n
+        total += n
+        if not len(r['hits']) and r['status'] == STATUS_HIT:
+            r['status'] = STATUS_NONE
+        r['note'] = '; '.join(x for x in (r['note'], f'추출 하한 미만 {n:,}건 제외') if x)
+    return total
+
+
 def summary_table(ctx: Context, results: list) -> pd.DataFrame:
     rows = []
     for r in results:
         sd, hits = r['def'], r['hits']
         rows.append({'ID': r['id'], '팩': sd.pack, '시나리오': sd.name, '구분': sd.tier, '결과': r['status'],
                      '전표 수': len(hits), '금액': ctx.vouchers.loc[hits.index, 'amount'].sum() if len(hits) else 0,
-                     '기존ID': sd.old_id, '비고': r['note']})
+                     '하한 미만 제외': r.get('floor_excluded', 0), '기존ID': sd.old_id, '비고': r['note']})
     return pd.DataFrame(rows)
 
 

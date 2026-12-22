@@ -166,6 +166,8 @@ with st.expander('고급 설정 — 파라미터(기본값은 작성자 실무 �
 
 # ── ③ 실행 ──
 st.header('③ 실행')
+floor_all = st.checkbox(f'추출 하한({materiality * pover.get("min_amount_ratio", 0.05):,.0f}원 기준)을 모든 시나리오에 적용 — 검토 물량 축소 '
+                        f'(A13 전결한도 직하·F팩 임원 거래·G팩 급여/접대비/환금성은 금액과 무관하게 추출)', value=True)
 exclude_low = st.checkbox('위험등급 낮음 팩 제외하고 실행(요약 시트에 제외 사유 기록)')
 if st.button('시나리오 실행 및 결과 엑셀 만들기', type='primary'):
     prof['answers'] = answers
@@ -176,7 +178,7 @@ if st.button('시나리오 실행 및 결과 엑셀 만들기', type='primary'):
     res['profile'] = prof
     with st.spinner('시나리오 실행 중…'):
         out = pipeline.run(res, materiality, period_end, answers=answers, grade_overrides=overrides,
-                           exclude_low=exclude_low, param_overrides=changed_params)
+                           exclude_low=exclude_low, param_overrides=changed_params, floor_all=floor_all)
     st.session_state['out'] = (company, out)
 
 # ── ④ 결과 ──

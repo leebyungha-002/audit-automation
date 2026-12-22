@@ -107,7 +107,8 @@ def cmd_run(args):
     ctx = pipeline.build_context(res, materiality, period_end)
     drafts = risk.draft_answers(ctx)
     answers = {**{q: a for q, (a, _) in drafts.items()}, **prof['answers']}   # 저장된 답변이 우선
-    out = pipeline.run(res, materiality, period_end, answers=answers, exclude_low=args.exclude_low)
+    out = pipeline.run(res, materiality, period_end, answers=answers, exclude_low=args.exclude_low,
+                       floor_all=not args.no_floor_all)
     ctx, results = out['ctx'], out['results']
     prof['params'].update({'materiality': materiality, **({'period_end': str(period_end)} if args.period_end else {})})
     profile.save(args.company, prof)
@@ -124,7 +125,9 @@ def cmd_run(args):
         if not regression.reference_file():
             print('[회귀] reference/ 에 기존 결과 파일이 없습니다')
             return
-        cmp = regression.compare(ctx, [r for r in results if r['id'] in regression.MAP], regression.load_reference())
+        # 기존 결과(하한 일괄 적용 전 방식)와 비교하므로 하한 적용 전 추출 결과로 맞춘다
+        base = [{**r, 'hits': r.get('hits_before_floor', r['hits'])} for r in results if r['id'] in regression.MAP]
+        cmp = regression.compare(ctx, base, regression.load_reference())
         print('[회귀 검증] 기존 결과와 전표 단위 비교')
         print(cmp.to_string(index=False))
 
@@ -144,5 +147,7 @@ def main(argv=None):
     p.add_argument('--period-end', default=None, help='결산일(기본: 분개장 마지막 달 말일)')
     p.add_argument('--regress', action='store_true', help='reference/ 기존 결과와 전표 단위 비교')
     p.add_argument('--exclude-low', action='store_true', help='위험등급 낮음 팩 제외하고 실행(요약에 사유 기록)')
+    p.add_argument('--no-floor-all', action='store_true',
+                   help='추출 하한을 원래 하한이 있던 시나리오에만 적용(기본: 모든 시나리오, A13·F·G팩 예외)')
     args = ap.parse_args(argv)
     {'list': cmd_list, 'inspect': cmd_inspect, 'run': cmd_run}[args.cmd](args)

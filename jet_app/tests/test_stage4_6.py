@@ -25,8 +25,9 @@ def test_planted_vouchers_are_extracted(synthetic):
     by_id = {r['id']: r for r in out['results']}
     for sid, planted in info['planted'].items():
         assert set(planted) <= labels, f'{sid}: 심은 전표가 불러온 분개장에 없음'
-        got = set(zip(ctx.vouchers.loc[by_id[sid]['hits'].index, 'date'].dt.strftime('%Y-%m-%d'),
-                      ctx.vouchers.loc[by_id[sid]['hits'].index, 'voucher_no']))
+        hits = by_id[sid].get('hits_before_floor', by_id[sid]['hits'])   # 시나리오 탐지 자체를 본다
+        got = set(zip(ctx.vouchers.loc[hits.index, 'date'].dt.strftime('%Y-%m-%d'),
+                      ctx.vouchers.loc[hits.index, 'voucher_no']))
         assert set(planted) <= got, f'{sid}: 심은 전표 {set(planted) - got} 미추출'
 
 
@@ -97,3 +98,25 @@ def test_excel_sheet_links(synthetic):
     first = v.cell(2, 1)
     row = int(first.hyperlink.location.split('!A')[1])
     assert lr.cell(row, 1).value == first.value and (row == 2 or lr.cell(row - 1, 1).value != first.value)
+
+
+def test_floor_all(synthetic):
+    """추출 하한 일괄 적용: 예외(A13·F·G팩) 외에는 하한 미만 전표가 없고, 뺀 건수가 기록된다(2026-12-22)."""
+    from jet import engine
+    _, _, out = synthetic
+    ctx, amt = out['ctx'], out['ctx'].vouchers['amount']
+    for r in out['results']:
+        before, after = r['hits_before_floor'], r['hits']
+        if engine.floor_exempt_reason(r['def']):
+            assert len(after) == len(before) and r['floor_excluded'] == 0
+        else:
+            assert (amt.reindex(after.index) >= ctx.min_amount).all()
+            assert r['floor_excluded'] == len(before) - len(after)
+    s = out['summary']
+    assert '하한 미만 제외' in s.columns and out['floor_note'].startswith('추출 하한')
+
+
+def test_floor_all_off(synthetic):
+    _, res, _ = synthetic
+    off = pipeline.run(res, MATERIALITY, PERIOD_END, answers={}, write=False, floor_all=False)
+    assert all('hits_before_floor' not in r for r in off['results']) and off['floor_note'] == ''
