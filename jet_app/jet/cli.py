@@ -4,7 +4,7 @@
   python -m jet list                          회사 목록
   python -m jet inspect --company ds-eco      1단계: 표준 테이블·계정그룹·0단계 검증 → 검증 엑셀
   python -m jet run --company ds-eco --materiality 1375311340 [--period-end 2026-10-31] [--regress]
-                                              시나리오 실행 → output/<회사>/JET_결과_*.xlsx(5시트)
+                                              시나리오 실행 → output/<회사>/JET_결과_*.xlsx(6시트)
 """
 import argparse
 import os

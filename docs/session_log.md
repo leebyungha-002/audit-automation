@@ -4508,3 +4508,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. brantree 현금 계정 원장 확보 여부 확인
 
 ---
+
+## 2026-12-22 17:10
+
+**완료 작업**: JET 앱 — 계정코드 인식 수정(graphy 거래처코드 오인, brantree 부분 상위계정명, 원장 시트명 코드 보충), 결과 엑셀에 '시나리오별 전표' 시트와 요약 ID → 시나리오별 전표 → 추출전표 → 전표라인 하이퍼링크 추가(6시트). brantree 당기 열 정렬(일자→전표일자)·JET 0건 오류 메시지.
+**변경 파일**: jet_app/jet/io/normalize.py, jet_app/jet/io/engine_adapter.py, jet_app/jet/report/excel.py, jet_app/jet/cli.py, jet_app/app.py, jet_app/README.md, jet_app/tests/test_stage4_6.py, journal_analyzer/brantree/preprocess.py
+**미해결 이슈**: graphy 16:44 이전 JET 결과는 계정코드 오류 영향 — 17:07 재생성본 사용. graphy 미분류 10개(보증금·파생상품·전환권조정 등) 화면에서 지정 필요. brantree task_list settings 기간 2025로 되어 있음.
+**다음 할 일**:
+1. graphy·brantree JET 결과 실사용 피드백
+2. brantree task_list settings 기간·15/21/23 파라미터 정리
+3. sejoong 15번 종료일 수정
+
+---

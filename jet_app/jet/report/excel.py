@@ -1,8 +1,15 @@
 # -*- coding: utf-8 -*-
-"""결과 엑셀 5시트: 요약 / 추출전표 / 전표라인 / 파라미터·시나리오 / 계정그룹."""
+"""결과 엑셀 6시트: 요약 / 추출전표 / 시나리오별 전표 / 전표라인 / 파라미터·시나리오 / 계정그룹.
+
+시트 연결(2026-12-22 blue sky 요청 — 요약과 추출전표가 이어지지 않아 쓰기 어렵다는 피드백):
+  요약 시나리오 ID → 시나리오별 전표(그 시나리오 목록 첫 행)
+  시나리오별 전표 전표키 → 추출전표(그 전표 행, 검토 결과는 여기서 한 번만 기재)
+  추출전표·시나리오별 전표 전표키 → 전표라인(그 전표의 분개 첫 줄)
+"""
 from datetime import date, datetime
 
 import pandas as pd
+from xlsxwriter.utility import xl_col_to_name
 
 from jet import engine
 from jet.calendar_kr import holiday_note
@@ -12,6 +19,10 @@ STATUS_COLOR = {'추출': '#FFF2CC', '추출 없음': '#E2EFDA', '자료 없음'
 CHECK_COLOR = {'경고': '#F8CBAD', '확인': '#FFF2CC', '정상': '#E2EFDA'}
 REVIEW = ['이상 없음', '추가확인', '왜곡 발견']
 MONEY_COLS = {'금액', '전표금액', '차변', '대변', '값(금액)'}
+SHEET_BY_SID = '시나리오별 전표'
+GUIDE = ('보는 순서: ① 아래 "시나리오별 결과"에서 추출된 시나리오 ID 클릭 → ② 시나리오별 전표 시트에서 그 시나리오 '
+         '전표와 추출 사유 확인 → ③ 전표키 클릭 → 추출전표 시트에서 검토 결과·검토자 기재(전표당 한 번, '
+         '여러 시나리오에 걸려도 같은 칸) → 분개 줄은 추출전표의 전표키 클릭 → 전표라인 시트')
 
 
 def _width(df, col):
@@ -30,6 +41,16 @@ class _Book:
         self.wrap = f({'text_wrap': True, 'valign': 'top'})
         self.red = f({'bold': True, 'font_color': '#C00000'})
         self._fill = {}
+
+    def link(self, color=None):
+        """표 안 하이퍼링크 서식(테두리 + 파란 밑줄, 행 색 유지)."""
+        key = ('link', color)
+        if key not in self._fill:
+            spec = {'border': 1, 'valign': 'top', 'font_color': '#0563C1', 'underline': 1}
+            if color:
+                spec['bg_color'] = color
+            self._fill[key] = self.wb.add_format(spec)
+        return self._fill[key]
 
     def fmt(self, color=None, num=None):
         """테두리 서식(+배경색, +숫자·날짜 서식). 같은 조합은 재사용."""
@@ -64,6 +85,58 @@ class _Book:
         return r0 + len(df) + 2
 
 
+BY_SID_COLS = ['ID', '시나리오', '전표키', '일자', '전표번호', '전표금액', '이 시나리오 추출 사유',
+               '걸린 시나리오 수', '우선순위 점수', '우선검토', '검토 결과(추출전표)']
+
+
+def _by_scenario(results, vouchers, v_row) -> pd.DataFrame:
+    """시나리오 1개 × 전표 1개 = 1행. 시나리오 순서대로, 안에서는 우선순위 점수·금액 큰 순."""
+    if not len(vouchers):
+        return pd.DataFrame(columns=BY_SID_COLS + ['_row'])
+    vi = vouchers.set_index('전표키')
+    parts = []
+    for order, r in enumerate(results):
+        hits = r['hits']
+        if not len(hits):
+            continue
+        keys = [k for k in hits.index if k in vi.index]
+        if not keys:
+            continue
+        vv = vi.loc[keys]
+        parts.append(pd.DataFrame({
+            '_o': order, 'ID': r['def'].id, '시나리오': r['def'].name, '전표키': keys,
+            '일자': vv['일자'].values, '전표번호': vv['전표번호'].values, '전표금액': vv['전표금액'].values,
+            '이 시나리오 추출 사유': hits.loc[keys].astype(str).values,
+            '걸린 시나리오 수': vv['시나리오 수'].values, '우선순위 점수': vv['우선순위 점수'].values,
+            '우선검토': vv['우선검토'].values, '검토 결과(추출전표)': '',
+            '_row': [v_row[k] for k in keys]}))
+    if not parts:
+        return pd.DataFrame(columns=BY_SID_COLS + ['_row'])
+    out = pd.concat(parts, ignore_index=True)
+    out = out.sort_values(['_o', '우선순위 점수', '전표금액'], ascending=[True, False, False], kind='stable')
+    return out.drop(columns='_o').reset_index(drop=True)
+
+
+def _write_by_scenario(xw, b, by_sid, v, ln_first):
+    """시나리오별 전표 시트. 전표키는 추출전표 행으로, 검토 결과는 추출전표 칸을 그대로 보여준다."""
+    show = by_sid[BY_SID_COLS]
+    show.to_excel(xw, sheet_name=SHEET_BY_SID, index=False)
+    ws = xw.sheets[SHEET_BY_SID]
+    b.table(ws, 0, show, '우선검토', {'우선검토': '#FCE4D6'}, wrap_cols=('이 시나리오 추출 사유',))
+    if len(show):
+        rv = xl_col_to_name(v.columns.get_loc('검토 결과'))
+        c_res = BY_SID_COLS.index('검토 결과(추출전표)')
+        for i, (k, row, top) in enumerate(zip(by_sid['전표키'], by_sid['_row'], by_sid['우선검토']), start=1):
+            color = '#FCE4D6' if top == '우선검토' else None
+            ws.write_url(i, 2, f"internal:'추출전표'!A{row}", b.link(color), string=k,
+                         tip='추출전표에서 검토 결과 기재')
+            ref = f"'추출전표'!{rv}{row}"
+            ws.write_formula(i, c_res, f'=IF({ref}="","",{ref})', b.fmt(color))
+    ws.set_column(BY_SID_COLS.index('전표키'), BY_SID_COLS.index('전표키'), 26)
+    ws.freeze_panes(1, 3)
+    ws.autofilter(0, 0, max(len(show), 1), len(show.columns) - 1)
+
+
 def write_report(path, company, ctx, res, results, grades, vouchers, answers, exclude_note=''):
     """res: cli.prepare() 결과. results: engine.run_all. grades: risk.pack_grades. vouchers: risk.score_vouchers."""
     lines, accounts, checks = res['lines'], res['accounts'], res['checks']
@@ -83,12 +156,26 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
     n_top = int((vouchers['우선검토'] == '우선검토').sum()) if len(vouchers) else 0
     warn = checks['summary'][checks['summary']['상태'] == '경고']
 
+    # 시트 연결용 위치(엑셀 1부터 시작하는 행 번호). 추출전표·전표라인은 머리글이 1행.
+    v_row = {k: i + 2 for i, k in enumerate(vouchers['전표키'])} if len(vouchers) else {}
+    keys = set(vouchers['전표키']) if len(vouchers) else set()
+    ln = lines[lines['voucher_key'].isin(keys)]
+    ln = pd.DataFrame({'전표키': ln['voucher_key'], '원본행': ln['src_row'], '일자': ln['date'].dt.date,
+                       '전표번호': ln['voucher_no'], '계정코드': ln['acct_code'], '계정과목': ln['acct_name'],
+                       '계정그룹': ln['acct_group'], '차변': ln['debit'], '대변': ln['credit'],
+                       '적요': ln['memo'], '거래처': ln['vendor']}).sort_values(['전표키', '원본행'])
+    ln = ln.reset_index(drop=True)
+    ln_first = {k: i + 2 for i, k in reversed(list(enumerate(ln['전표키'])))}
+    by_sid = _by_scenario(results, vouchers, v_row)
+    by_sid_first = {s: i + 2 for i, s in reversed(list(enumerate(by_sid['ID'])))}
+
     with pd.ExcelWriter(path, engine='xlsxwriter') as xw:
         b = _Book(xw)
         # ── 1. 요약 ──
         ws = xw.book.add_worksheet('요약')
         xw.sheets['요약'] = ws
         ws.write(0, 0, f'JET(분개 테스트) 결과 — {company}', b.title)
+        ws.write(1, 0, GUIDE, b.red)
         info = [
             ('회사 폴더', company),
             ('분개장 기간', f'{per["시작일"]:%Y-%m-%d} ~ {per["종료일"]:%Y-%m-%d} ({per["포함 월 수"]}개월, 중간감사 {per["중간감사 여부"]})'),
@@ -115,8 +202,14 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
                            for q, (t, p) in __import__('jet.risk', fromlist=['QUESTIONS']).QUESTIONS.items()])
         ws.write(r, 0, '회사 위험 질문 답변', b.bold)
         r = b.table(ws, r + 1, qa, widths=False)
-        ws.write(r, 0, '시나리오별 결과', b.bold)
-        r = b.table(ws, r + 1, scen, '결과', STATUS_COLOR, widths=False)
+        ws.write(r, 0, '시나리오별 결과 — 추출된 시나리오의 ID를 누르면 시나리오별 전표 시트의 해당 목록으로 이동', b.bold)
+        scen_r0 = r + 1
+        r = b.table(ws, scen_r0, scen, '결과', STATUS_COLOR, widths=False)
+        for i, sid in enumerate(scen['ID']):
+            if sid in by_sid_first:
+                ws.write_url(scen_r0 + 1 + i, 0, f"internal:'{SHEET_BY_SID}'!A{by_sid_first[sid]}",
+                             b.link(STATUS_COLOR.get('추출')), string=sid,
+                             tip=f'{sid} 추출 전표 {int((by_sid["ID"] == sid).sum())}개 보기')
         exc = pd.DataFrame([{'ID': k, '시나리오': n, '제외 사유': why} for k, (n, why) in engine.EXCLUDED.items()])
         ws.write(r, 0, '범위에서 뺀 시나리오(대체 절차로 문서화)', b.bold)
         r = b.table(ws, r + 1, exc, widths=False)
@@ -140,14 +233,16 @@ def write_report(path, company, ctx, res, results, grades, vouchers, answers, ex
             ws.data_validation(1, c, len(v), c, {'validate': 'list', 'source': REVIEW})
         ws.freeze_panes(1, 3)
         ws.autofilter(0, 0, max(len(v), 1), len(v.columns) - 1)
+        # 전표키 → 전표라인 시트의 그 전표 첫 줄
+        for i, (k, top) in enumerate(zip(v['전표키'], v['우선검토'])):
+            if k in ln_first:
+                ws.write_url(i + 1, 0, f"internal:'전표라인'!A{ln_first[k]}",
+                             b.link('#FCE4D6' if top == '우선검토' else None), string=k, tip='분개 줄 보기')
+
+        # ── 2-1. 시나리오별 전표 (시나리오 1개 × 전표 1개 = 1행) ──
+        _write_by_scenario(xw, b, by_sid, v, ln_first)
 
         # ── 3. 전표라인 ──
-        keys = set(vouchers['전표키']) if len(vouchers) else set()
-        ln = lines[lines['voucher_key'].isin(keys)]
-        ln = pd.DataFrame({'전표키': ln['voucher_key'], '원본행': ln['src_row'], '일자': ln['date'].dt.date,
-                           '전표번호': ln['voucher_no'], '계정코드': ln['acct_code'], '계정과목': ln['acct_name'],
-                           '계정그룹': ln['acct_group'], '차변': ln['debit'], '대변': ln['credit'],
-                           '적요': ln['memo'], '거래처': ln['vendor']}).sort_values(['전표키', '원본행'])
         ln.to_excel(xw, sheet_name='전표라인', index=False)
         ws = xw.sheets['전표라인']
         mf = b.money

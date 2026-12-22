@@ -197,5 +197,5 @@ if 'out' in st.session_state and st.session_state['out'][0] == company:
         st.dataframe(v.head(100).drop(columns=['검토 결과', '검토자', '비고']).style.format({'전표금액': '{:,.0f}'}),
                      hide_index=True, width='stretch')
     with open(out['path'], 'rb') as f:
-        st.download_button('결과 엑셀 내려받기(5시트)', f.read(), file_name=os.path.basename(out['path']))
+        st.download_button('결과 엑셀 내려받기(6시트)', f.read(), file_name=os.path.basename(out['path']))
     st.caption(f'저장 위치: {out["path"]}')

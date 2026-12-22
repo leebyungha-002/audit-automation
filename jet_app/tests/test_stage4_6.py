@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""4~6단계: 합성 분개장으로 엔진 로딩 → 시나리오 → 점수 → 엑셀 5시트까지 끝까지 실행."""
+"""4~6단계: 합성 분개장으로 엔진 로딩 → 시나리오 → 점수 → 엑셀 6시트까지 끝까지 실행."""
 import openpyxl
 import pandas as pd
 import pytest
@@ -48,7 +48,7 @@ def test_grades_and_score():
 def test_excel_five_sheets(synthetic):
     _, _, out = synthetic
     wb = openpyxl.load_workbook(out['path'])
-    assert wb.sheetnames == ['요약', '추출전표', '전표라인', '파라미터·시나리오', '계정그룹']
+    assert wb.sheetnames == ['요약', '추출전표', '시나리오별 전표', '전표라인', '파라미터·시나리오', '계정그룹']
     ws = wb['추출전표']
     head = [c.value for c in ws[1]]
     assert head[:9] == ['전표키', '일자', '전표번호', '전표금액', '걸린 시나리오', '시나리오 수', '우선순위 점수',
@@ -68,3 +68,32 @@ def test_exclude_low_packs(synthetic):
     out = pipeline.run(res, MATERIALITY, PERIOD_END, answers=answers, exclude_low=True, write=False)
     st = {r['id']: r['status'] for r in out['results']}
     assert st['B01'] == '제외(낮음 팩)' and st['A01'] != '제외(낮음 팩)'
+
+
+def test_excel_sheet_links(synthetic):
+    """요약 ID → 시나리오별 전표 → 추출전표 → 전표라인 연결(2026-12-22)."""
+    _, _, out = synthetic
+    wb = openpyxl.load_workbook(out['path'])
+    by = wb['시나리오별 전표']
+    head = [c.value for c in by[1]]
+    assert head[:3] == ['ID', '시나리오', '전표키'] and head[-1] == '검토 결과(추출전표)'
+    v = wb['추출전표']
+    v_rows = {v.cell(r, 1).value: r for r in range(2, v.max_row + 1)}
+    n = 0
+    for r in range(2, by.max_row + 1):
+        key = by.cell(r, 3).value
+        link = by.cell(r, 3).hyperlink
+        assert link is not None and link.location == f"'추출전표'!A{v_rows[key]}"
+        assert str(by.cell(r, len(head)).value).startswith('=IF(')
+        n += 1
+    assert n >= len(v_rows)                     # 전표마다 시나리오 1개 이상
+    s = wb['요약']
+    ids = [c for row in s.iter_rows() for c in row if c.hyperlink is not None]
+    assert ids and all(c.hyperlink.location.startswith("'시나리오별 전표'!A") for c in ids)
+    for c in ids:                                # 링크 대상 행의 ID가 클릭한 ID와 같다
+        row = int(c.hyperlink.location.split('!A')[1])
+        assert by.cell(row, 1).value == c.value
+    lr = wb['전표라인']
+    first = v.cell(2, 1)
+    row = int(first.hyperlink.location.split('!A')[1])
+    assert lr.cell(row, 1).value == first.value and (row == 2 or lr.cell(row - 1, 1).value != first.value)
