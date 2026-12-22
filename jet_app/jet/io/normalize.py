@@ -36,6 +36,19 @@ def _code_str(s: pd.Series) -> pd.Series:
     return out.str.replace(r'\.0$', '', regex=True)
 
 
+def _is_account_code_col(codes: pd.Series, names: pd.Series) -> bool:
+    """계정코드 열인지: 비어 있지 않고, 계정명 1개당 코드가 사실상 1개여야 한다.
+
+    더존 분개장의 '코드' 열은 거래처코드라 계정 하나에 코드가 수십 개 붙는다(graphy 평균 58개,
+    2026-12-22 발견 — 거래처코드가 계정코드로 쓰여 계정그룹·시나리오가 틀어졌다).
+    """
+    c = _clean(codes)
+    if not c.ne('').any():
+        return False
+    per_name = pd.DataFrame({'n': names, 'c': c})[c != ''].groupby('n')['c'].nunique()
+    return per_name.mean() <= 1.2
+
+
 def _split_code_name(names: pd.Series) -> tuple:
     m = names.str.extract(_CODE_IN_NAME).astype(object)
     code = m[0].combine_first(m[2]).fillna('').astype(str)
@@ -55,12 +68,15 @@ def normalize(df: pd.DataFrame, meta: dict) -> tuple:
 
     raw_name = _clean(df[meta['acct_col']])
     out['acct_detail'] = raw_name
-    code_col = next((c for c in _CODE_COLS if c in df.columns and _clean(df[c]).ne('').any()), None)
+    code_col = next((c for c in _CODE_COLS if c in df.columns and _is_account_code_col(df[c], raw_name)), None)
     name_col = next((c for c in _NAME_COLS if c in df.columns and _clean(df[c]).ne('').any()), None)
-    split_code, split_name = _split_code_name(raw_name)
+    # 상위계정명이 일부 행(세목)에만 있는 회사(brantree: [10301]보통예금 → [10300]보통예금)는
+    # 빈 행에 원래 계정명을 쓴다. ds-eco처럼 모든 행에 채워져 있으면 종전과 같다.
+    base_name = raw_name.where(_clean(df[name_col]) == '', _clean(df[name_col])) if name_col else raw_name
+    split_code, split_name = _split_code_name(base_name)
     out['acct_code'] = _code_str(df[code_col]) if code_col else split_code
     # 계정명에 붙은 [코드]는 떼어낸다(코드 열이 따로 있어도 같음)
-    out['acct_name'] = _clean(df[name_col]) if name_col else split_name
+    out['acct_name'] = split_name
     report['계정 기준'] = (f'{name_col or meta["acct_col"]} ({code_col})' if code_col
                        else f'{meta["acct_col"]} (계정명 안의 코드)' if (split_code != '').any()
                        else f'{meta["acct_col"]} (코드 없음)')
