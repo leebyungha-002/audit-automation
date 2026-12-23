@@ -4580,3 +4580,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. brantree task_list settings 정리, sejoong 15번 종료일 수정
 
 ---
+
+## 2026-12-23 14:01
+
+**완료 작업**: 증빙 대사 앱 — kindus 판관비가 1번만 연결되던 원인 확인(샘플 목록을 분석결과_kindus.xlsx로 고름, 1번만 우연히 같은 전표). 번호는 같고 일자가 다른 증빙이 있으면 이유와 맞는 샘플 목록 파일을 화면에 안내하도록 추가.
+**변경 파일**: workpaper_tools/sample_evidence_reviewer/app.py, reviewer_core.py, README.md
+**미해결 이슈**: blue sky가 화면에서 샘플 목록을 [kindus] 15_감사샘플링_케이산업.xlsx로 바꾸고 [판정 1건 가져오기]를 눌러야 함. 퇴직급여 증빙 7건(판관비 11·12, 제조경비 1~5)은 받은 폴더에 없음.
+**다음 할 일**:
+1. kindus 증빙 검토, 퇴직급여 증빙 7건 회사에 요청
+2. kindustnc 판정 가져오기 후 비품·기타보증금 검토
+3. brantree task_list settings 정리, sejoong 15번 종료일 수정
+
+---

@@ -146,6 +146,34 @@ def show_file(path: Path, key, n_pages, focus=None, marks=None):
         st.error(f"증빙을 표시하지 못했습니다: {e}")
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
+def sample_sheets(path, mtime):
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=True)
+    try:
+        return {s: core.read_sheet(wb[s]) for s in core.review_sheets(wb)}
+    finally:
+        wb.close()
+
+
+def better_sample_files(current, sheets_, ev_files_, candidates):
+    """지금 고른 샘플 목록보다 증빙이 더 많이 연결되는 목록 → (지금 건수, 가장 많은 건수, [파일])."""
+    now = core.count_sheet_matches(ev_files_, sheets_)
+    best, found = now, []
+    for p in candidates:
+        if p == current:
+            continue
+        try:
+            n = core.count_sheet_matches(ev_files_, sample_sheets(str(p), p.stat().st_mtime))
+        except Exception:      # 엑셀에서 열려 있거나 읽을 수 없는 파일은 건너뜀
+            continue
+        if n > best:
+            best, found = n, [p]
+        elif n == best and found:
+            found.append(p)
+    return now, best, found
+
+
 # ── 런처에서 고른 회사 (streamlit run app.py -- --company <회사>) ───────────
 def _arg_company():
     a = sys.argv[1:]
@@ -369,7 +397,19 @@ with right:
             default=[n for n in default if n in all_names], key=f"files_{rk}")
         chosen = [p for p in matches + others if fname(p) in chosen_names]
         if not matches and not saved_docs and not saved.get("files"):
-            st.warning(f"파일명에 [{key_val or '(빈칸)'}]가 들어 있거나 '시트명_No' 규칙에 맞는 증빙이 없습니다. 위에서 직접 고르세요.")
+            # 번호는 같은데 일자가 다른 증빙이 있으면 다른 샘플 목록을 고른 경우가 많다
+            wrong_day = core.match_by_sheet_no(ev_files, sheet, row["values"].get("No"))
+            if wrong_day:
+                msg = (f"번호가 같은 증빙 [{wrong_day[0].name}]이 있지만 파일명 일자가 전표일자"
+                       f"({core._norm(row['values'].get('전표일자'))})와 달라 연결하지 않았습니다.")
+                now, best, better = better_sample_files(sample_path, sheets, ev_files, files)
+                if better:
+                    msg += (f"\n\n**샘플 목록을 잘못 고른 것 같습니다.** 지금 목록은 증빙 {now}건만 연결되는데, "
+                            f"{' 또는 '.join('**' + core.file_label(p) + '**' for p in better)}은(는) {best}건이 연결됩니다. "
+                            f"왼쪽 '샘플 목록 엑셀'에서 바꿔 주세요.")
+                st.error(msg)
+            else:
+                st.warning(f"파일명에 [{key_val or '(빈칸)'}]가 들어 있거나 '시트명_No' 규칙에 맞는 증빙이 없습니다. 위에서 직접 고르세요.")
         elif matches and match_how == "시트명_No":
             st.caption("‘시트명_No’ 파일명 규칙으로 연결됨")
         if chosen:

@@ -291,6 +291,12 @@ def match_by_sheet_no(files, sheet, no, date=None):
     return sorted(hits, key=lambda p: p.name)
 
 
+def count_sheet_matches(files, sheets):
+    """샘플 목록 전체에서 '시트명_No' 규칙(일자 확인 포함)으로 증빙이 연결되는 샘플 수."""
+    return sum(1 for s, info in sheets.items() for r in info["rows"]
+               if match_by_sheet_no(files, s, r["values"].get("No"), r["values"].get("전표일자")))
+
+
 # ── 진행 상태 저장/복구 ───────────────────────────────────────────────────────
 def load_progress(json_path):
     try:
