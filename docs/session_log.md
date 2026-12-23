@@ -4592,3 +4592,15 @@ mapping_list 수정(원본 _backup): 벤포드 지정수집운반 소스·대상
 3. brantree task_list settings 정리, sejoong 15번 종료일 수정
 
 ---
+
+## 2026-12-23 14:19
+
+**완료 작업**: 증빙 대사 앱 — 샘플 목록 선택 정리. 증빙이 가장 많이 연결되는 파일을 ⭐로 기본 선택, 저장일·샘플 수·증빙연결 건수 표시, 나머지는 [다른 파일 보기]로 숨김, 덜 맞는 파일을 열면 [맞는 파일로 바꾸기] 버튼 표시. 마지막에 연 파일에 판정이 있으면 유지.
+**변경 파일**: workpaper_tools/sample_evidence_reviewer/app.py, reviewer_core.py, README.md
+**미해결 이슈**: kindus는 blue sky가 [input] 15_감사샘플링_케이산업_26년.xlsx로 검토 중(판관비 2건 판정). 이 파일에는 제조경비 시트가 없고, input 파일의 판정은 다른 파일로 가져오기가 안 됨. 회사를 고르지 않고 run_app.bat로 열면 추천·숨김 없이 전체 목록이 나옴.
+**다음 할 일**:
+1. kindus 증빙 검토, 퇴직급여 증빙 7건(판관비 11·12, 제조경비 1~5) 회사에 요청
+2. kindustnc 판정 가져오기 후 비품·기타보증금 검토
+3. brantree task_list settings 정리, sejoong 15번 종료일 수정
+
+---

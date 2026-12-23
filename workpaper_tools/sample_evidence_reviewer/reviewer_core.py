@@ -291,10 +291,54 @@ def match_by_sheet_no(files, sheet, no, date=None):
     return sorted(hits, key=lambda p: p.name)
 
 
-def count_sheet_matches(files, sheets):
-    """샘플 목록 전체에서 '시트명_No' 규칙(일자 확인 포함)으로 증빙이 연결되는 샘플 수."""
-    return sum(1 for s, info in sheets.items() for r in info["rows"]
-               if match_by_sheet_no(files, s, r["values"].get("No"), r["values"].get("전표일자")))
+def load_sample_sheets(path):
+    """샘플 목록의 검토 시트만 빠르게 읽는다(파일 비교용) → {시트: read_sheet 결과}.
+
+    통합 분석결과는 전체를 열면 10초 안팎 걸려, 읽기 전용으로 15번 시트 값만 옮겨 읽는다.
+    """
+    src = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        tmp = openpyxl.Workbook()
+        out = {}
+        for s in review_sheets(src):
+            ws = tmp.create_sheet()
+            for r, row in enumerate(src[s].iter_rows(values_only=True), 1):
+                for col, v in enumerate(row, 1):
+                    if v is not None:
+                        ws.cell(r, col).value = v
+            out[s] = read_sheet(ws)
+        return out
+    finally:
+        src.close()
+
+
+def count_matches(files, sheets):
+    """샘플 목록 전체에서 증빙이 자동 연결되는 샘플 수 (매칭 기준 열 → '시트명_No' 순)."""
+    n = 0
+    for s, info in sheets.items():
+        key_col = default_key_col(info["headers"])
+        for r in info["rows"]:
+            v = r["values"]
+            if match_evidence(files, v.get(key_col)) or match_by_sheet_no(files, s, v.get("No"), v.get("전표일자")):
+                n += 1
+    return n
+
+
+def rank_sample_files(stats, company):
+    """{파일: {'samples','matched','mtime'}} → 추천 순서.
+
+    증빙이 많이 연결되는 파일 → 그 회사 결과(input/ 보다 우선) → 샘플이 많은 파일 → 최신 파일.
+    연결되는 증빙이 없으면 샘플 수는 의미가 없으므로 최신 파일을 앞에 둔다.
+    """
+    def key(p):
+        s = stats[p]
+        return (s["matched"], p.parent.parent.name == company, s["samples"] if s["matched"] else 0, s["mtime"])
+    return sorted(stats, key=key, reverse=True)
+
+
+def has_judgments(sample_path):
+    prog = load_progress(output_paths(sample_path)[1])
+    return any(v for k, v in prog.items() if not k.startswith("_"))
 
 
 # ── 진행 상태 저장/복구 ───────────────────────────────────────────────────────

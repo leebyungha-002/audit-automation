@@ -146,32 +146,19 @@ def show_file(path: Path, key, n_pages, focus=None, marks=None):
         st.error(f"증빙을 표시하지 못했습니다: {e}")
 
 
-@st.cache_data(show_spinner=False, max_entries=32)
+@st.cache_data(show_spinner=False, max_entries=64)
 def sample_sheets(path, mtime):
-    import openpyxl
-    wb = openpyxl.load_workbook(path, data_only=True)
+    return core.load_sample_sheets(path)
+
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def sample_stats(path, mtime, ev_paths):
+    """샘플 목록 파일의 (샘플 수, 증빙 연결 수). 읽을 수 없으면 (0, 0)."""
     try:
-        return {s: core.read_sheet(wb[s]) for s in core.review_sheets(wb)}
-    finally:
-        wb.close()
-
-
-def better_sample_files(current, sheets_, ev_files_, candidates):
-    """지금 고른 샘플 목록보다 증빙이 더 많이 연결되는 목록 → (지금 건수, 가장 많은 건수, [파일])."""
-    now = core.count_sheet_matches(ev_files_, sheets_)
-    best, found = now, []
-    for p in candidates:
-        if p == current:
-            continue
-        try:
-            n = core.count_sheet_matches(ev_files_, sample_sheets(str(p), p.stat().st_mtime))
-        except Exception:      # 엑셀에서 열려 있거나 읽을 수 없는 파일은 건너뜀
-            continue
-        if n > best:
-            best, found = n, [p]
-        elif n == best and found:
-            found.append(p)
-    return now, best, found
+        sh = sample_sheets(path, mtime)
+    except Exception:
+        return 0, 0
+    return sum(len(i["rows"]) for i in sh.values()), core.count_matches([Path(p) for p in ev_paths], sh)
 
 
 # ── 런처에서 고른 회사 (streamlit run app.py -- --company <회사>) ───────────
@@ -192,27 +179,68 @@ with st.sidebar:
     if company:
         st.markdown(f"**회사: {company}**")
 
+    ev_folder = st.text_input("증빙 폴더 경로 (하위 폴더 포함)", value=settings.get("evidence_folder" + sfx, ""))
+    ev_folder = ev_folder.strip().strip('"')
+    ev_files = core.scan_evidence(ev_folder) if ev_folder else []
+
+    MANUAL = "(직접 경로 입력)"
     files = core.list_sample_files(company)
-    labels = [core.file_label(p) for p in files]
     last = settings.get("sample_file" + sfx, "")
-    opts = ["(직접 경로 입력)"] + labels
-    if last and Path(last) in files:
-        default_idx = files.index(Path(last)) + 1
-    else:   # 처음 열면 그 회사 결과 중 첫 파일(통합 분석결과 우선)
-        default_idx = 1 if files and company and files[0].parent.parent.name == company else 0
     if company and not any(p.parent.parent.name == company for p in files):
         st.warning(f"{company}의 15번 감사샘플링 결과가 없습니다. journal_analyzer에서 15번을 먼저 실행하거나 직접 경로를 입력하세요.")
-    choice = st.selectbox("샘플 목록 엑셀", opts, index=default_idx,
-                          help="선택한 회사의 15번 감사샘플링 결과와 input/ 폴더 엑셀이 표시됩니다. "
+
+    stats, best = {}, None
+    if company and files:   # 회사를 고르지 않으면 전체 회사 파일이라 비교하지 않는다
+        with st.spinner("샘플 목록 비교 중..."):
+            for p in files:
+                mt = p.stat().st_mtime
+                n_s, n_m = sample_stats(str(p), mt, tuple(str(e) for e in ev_files))
+                stats[p] = {"samples": n_s, "matched": n_m, "mtime": mt}
+        files = core.rank_sample_files(stats, company)
+        best = files[0]
+
+    # 선택 유지 순서: 이번에 직접 고른 파일 → 마지막에 연 파일(판정이 있거나 직접 입력한 경로) → 추천 파일
+    current = ss.get("picked")
+    if current != MANUAL and current not in files:
+        lp = Path(last) if last else None
+        if lp and lp not in files and lp.exists():
+            current = MANUAL
+        elif lp in files and (not company or core.has_judgments(lp)):
+            current = lp
+        else:
+            current = best or MANUAL
+
+    def sample_label(p):
+        if p == MANUAL:
+            return MANUAL
+        if p not in stats:
+            return core.file_label(p)
+        s = stats[p]
+        return (f"{'⭐ ' if p == best and s['matched'] else ''}{core.file_label(p)} · {pd.Timestamp.fromtimestamp(s['mtime']):%m/%d}"
+                f" · 샘플 {s['samples']} · 증빙연결 {s['matched']}")
+
+    opts = files + [MANUAL]
+    if company and files:
+        short = [p for p in opts if p in (best, current)]
+        if st.checkbox(f"다른 파일 보기 ({len(opts) - len(short)}개)", key="show_all_samples",
+                       help="이전에 돌린 15번 결과, input/ 폴더 엑셀, 직접 경로 입력까지 모두 표시합니다."):
+            short = opts
+        opts = short
+    choice = st.selectbox("샘플 목록 엑셀", opts, index=opts.index(current), format_func=sample_label,
+                          help="증빙이 가장 많이 연결되는 파일이 ⭐로 맨 위에 표시됩니다. "
                                "한 파일만 골라 아래 '시트'를 바꿔 가며 검토하면 결과가 엑셀 하나에 모입니다.")
-    if choice == opts[0]:
+    if choice != current:
+        ss.picked = choice
+        st.rerun()
+    if choice == MANUAL:
         manual = st.text_input("샘플 목록 엑셀 전체 경로", value=last if last and Path(last) not in files else "")
         sample_path = Path(manual.strip().strip('"')) if manual.strip() else None
     else:
-        sample_path = files[labels.index(choice)]
+        sample_path = choice
+        if sample_path in stats:
+            s_ = stats[sample_path]
+            st.caption(f"{pd.Timestamp.fromtimestamp(s_['mtime']):%Y-%m-%d} 저장 · 샘플 {s_['samples']}건 중 증빙 {s_['matched']}건 연결")
 
-    ev_folder = st.text_input("증빙 폴더 경로 (하위 폴더 포함)", value=settings.get("evidence_folder" + sfx, ""))
-    ev_folder = ev_folder.strip().strip('"')
     reviewer = st.text_input("확인자", value=settings.get("reviewer", ""))
     doc_sheet = st.checkbox("'증빙별확인' 시트도 따로 만들기", value=settings.get("doc_sheet", False),
                             help="끄면 확인한 증빙은 판관비·운반비 등 각 샘플 시트 오른쪽 열에만 적습니다.")
@@ -286,7 +314,6 @@ prog = ss.progress.setdefault(sheet, {})
 total, done = len(rows), sum(1 for r in rows if str(r["excel_row"]) in prog)
 idx = min(ss.pos.get(sheet, 0), total - 1)
 
-ev_files = core.scan_evidence(ev_folder) if ev_folder else []
 with st.sidebar:
     if ev_folder:
         if Path(ev_folder).is_dir():
@@ -306,6 +333,14 @@ with st.sidebar:
         st.warning(ss.save_error)
 if ss.get("notice"):
     st.info(ss.notice)
+
+if sample_path in stats and stats[sample_path]["matched"] < stats[best]["matched"]:
+    bc = st.columns([4, 1])
+    bc[0].error(f"**샘플 목록을 확인하세요.** 지금 파일 [{sample_path.name}]은 증빙 {stats[sample_path]['matched']}건만 연결되는데, "
+                f"**{core.file_label(best)}** 은 {stats[best]['matched']}건이 연결됩니다. 이미 한 판정은 지워지지 않습니다.")
+    if bc[1].button("맞는 파일로 바꾸기", type="primary", width="stretch"):
+        ss.picked = best
+        st.rerun()
 
 # 같은 회사의 다른 파일(통합/15번 단독)에서 이미 한 판정 — 그 뒤 여기서 판정한 샘플은 제외
 importable = {s: {k: e for k, e in v.items() if k not in ss.progress.get(s, {})}
@@ -402,11 +437,6 @@ with right:
             if wrong_day:
                 msg = (f"번호가 같은 증빙 [{wrong_day[0].name}]이 있지만 파일명 일자가 전표일자"
                        f"({core._norm(row['values'].get('전표일자'))})와 달라 연결하지 않았습니다.")
-                now, best, better = better_sample_files(sample_path, sheets, ev_files, files)
-                if better:
-                    msg += (f"\n\n**샘플 목록을 잘못 고른 것 같습니다.** 지금 목록은 증빙 {now}건만 연결되는데, "
-                            f"{' 또는 '.join('**' + core.file_label(p) + '**' for p in better)}은(는) {best}건이 연결됩니다. "
-                            f"왼쪽 '샘플 목록 엑셀'에서 바꿔 주세요.")
                 st.error(msg)
             else:
                 st.warning(f"파일명에 [{key_val or '(빈칸)'}]가 들어 있거나 '시트명_No' 규칙에 맞는 증빙이 없습니다. 위에서 직접 고르세요.")
