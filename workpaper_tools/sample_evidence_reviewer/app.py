@@ -314,8 +314,9 @@ key_val = core._norm(row["values"].get(key_col))
 matches = core.match_evidence(ev_files, key_val) if ev_files else []
 match_how = key_col
 if ev_files and not matches and "No" in row["values"]:
-    # 회사가 '시트명_No' 규칙(예: 판관비_1.20260710_건강보험.pdf)으로 증빙을 준 경우
-    matches = core.match_by_sheet_no(ev_files, sheet, row["values"]["No"])
+    # 회사가 '시트명_No'(판관비_1.20260710_건강보험.pdf)나 'No. 시트명_거래처_일자' 규칙으로 증빙을 준 경우
+    matches = core.match_by_sheet_no(ev_files, sheet, row["values"]["No"],
+                                     row["values"].get("전표일자"))
     match_how = "시트명_No"
 account = core._norm(row["values"].get("계정명")) or sheet.replace(core.SAMPLING_PREFIX + "_", "")
 

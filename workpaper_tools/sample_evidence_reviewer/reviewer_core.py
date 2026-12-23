@@ -245,28 +245,48 @@ def sheet_aliases(sheet):
 _SHEET_NO_RE = re.compile(r"^(.+?)_(\d{1,3}(?:[.~]\d{1,3})*)(?=[._\s\-(\[]|$)")
 
 
+# 번호가 앞에 오는 형식 '[(머리말)] <번호>. <이름>_<거래처>_<일자>'
+# '(케이산업 중간감사) 1. 판관비_이마트_20260121.pdf' → ('판관비', [1])
+_NO_SHEET_RE = re.compile(r"^(?:\([^)]*\)\s*)?(\d{1,3}(?:[.~]\d{1,3})*)\.\s*([^\d\s_][^_]*)_")
+_TAIL_DATE_RE = re.compile(r"_(20\d{6})$")
+
+
 def parse_sheet_no(path):
-    m = _SHEET_NO_RE.match(Path(path).stem)
-    if not m:
-        return None, []
+    stem = Path(path).stem
+    m = _NO_SHEET_RE.match(stem)
+    if m:
+        no_part, name = m.groups()
+    else:
+        m = _SHEET_NO_RE.match(stem)
+        if not m:
+            return None, []
+        name, no_part = m.groups()
     nums = []
-    for part in m.group(2).split("."):
+    for part in no_part.split("."):
         ends = [int(x) for x in part.split("~")]
         nums += range(min(ends), max(ends) + 1)
-    return _plain(m.group(1)), nums
+    return _plain(name), nums
 
 
-def match_by_sheet_no(files, sheet, no):
-    """'시트명_No' 규칙으로 이름 붙인 증빙 (회사가 샘플 목록 순번대로 증빙을 준 경우)."""
+def match_by_sheet_no(files, sheet, no, date=None):
+    """'시트명_No' 또는 'No. 시트명_거래처_일자' 규칙으로 이름 붙인 증빙 (샘플 목록 순번대로 받은 경우).
+
+    뒤 형식은 파일명 끝 일자가 전표일자(date)와 다르면 연결하지 않는다 — 다른 샘플 목록을
+    골랐을 때 번호만 같은 엉뚱한 증빙이 붙는 것을 막는다. 여러 No를 묶은 파일은 일자를 보지 않는다.
+    """
     try:
         no = int(float(no))
     except (TypeError, ValueError):
         return []
     aliases = sheet_aliases(sheet)
+    day = re.sub(r"\D", "", _norm(date))[:8]
     hits = []
     for p in files:
         name, nums = parse_sheet_no(p)
         if name in aliases and no in nums:
+            tail = _TAIL_DATE_RE.search(p.stem) if _NO_SHEET_RE.match(p.stem) and len(nums) == 1 else None
+            if tail and len(day) == 8 and tail.group(1) != day:
+                continue
             hits.append(p)
     return sorted(hits, key=lambda p: p.name)
 
